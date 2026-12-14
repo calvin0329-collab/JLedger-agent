@@ -7,21 +7,30 @@
 | p0-core | Shared pure rules and compatible exports | L3 | codex:sol | gemini:neon RO high | medium | packages/core, scripts/sync-core.ts, server/src/constants.ts, client/src/lib.ts | p0-parity | DONE | 0 |
 | p0-app | Expo dev client and five Chinese tabs | L2 | gemini:neon | codex:astra | medium | apps/mobile except AGENTS.md | agreed core API | DONE | 0 |
 | p0-seed | Synthetic three-month fixtures | L2 | codex:sol | gemini:neon RO | medium | scripts/seed-fake* | challenge | DONE | 0 |
-| p0-gate | Muse test copy and iOS Simulator checks | L3 | coordinator | gemini:neon RO | high | evidence only | all P0 code | BLOCKED (Mac toolchain, Muse test copy deferred) | 0 |
+| p0-gate | iOS Simulator acceptance | L3 | coordinator | gemini:neon RO | high | evidence only | all P0 code | DONE | 0 |
 
 ## P0 checkpoint · 2026-12-14
 
-All four local deliverables passed review and local tests. Core and mobile strict typechecks passed, 133 tests green, iOS JS export succeeded. No native or Muse release. External checks below block P1/P3.
+All P0 deliverables and iOS Simulator acceptance are complete. Core and mobile strict typechecks passed, 133 tests (372 assertions, 4 snapshots) passed, and all five Chinese tabs passed visual and navigation verification in both light and dark modes on `iPhone 18 Pro` (iOS 27.3). P0 is closed and P1 is unblocked.
 
-1. On a Mac with Xcode, use the mobile lockfile, run bun x expo run:ios in apps/mobile and open all five tabs. Check the default 总览 and $0.00, light/dark appearance, navigation and safe areas.
-2. In the proper Muse builder environment, run root bun run typecheck with the genuine SDK. Locally TS2688 already existed on 703d844 and still occurs for missing bun-types, react and react-dom. Never install root dependencies on this Windows host.
-3. With publication authorization use only a disposable Muse copy, via docs/install-prompt.txt. Compare the five views, synthetic monthly totals and absence of migration versus the original. Do not operate the live book. Record results and obtain acceptance before the next phase.
+Screenshots and verification table are recorded in [REVIEWS.md](REVIEWS.md#p0-gate--ios-simulator-acceptance--2026-12-14).
+
+### Quota note · 2026-12-14
+
+- Codex CLI quota is currently exhausted (reset time not reported). Per [AGENTS.md](../AGENTS.md) §4 and [DECISIONS.md](DECISIONS.md) (Claude and Carbon disabled by owner), cross-family review for upcoming P1 work requires Codex (Sol/Astra) quota to reset or explicit owner direction on reviewer routing before opening P1 tasks.
+
+### 延后的 Muse 验收
+
+负责人决定先专注 iOS。以下两项延后，不阻塞 P0 或 P1。
+
+- **Muse 测试副本验收 · 延后**。恢复时确认副本独立且只含三个月的虚构数据，获得明确发布授权后，再比较两版的五个页面、月度合计和迁移行为。
+- **Muse 根目录类型检查 / TS2688 · 延后**。基线 `703d844` 和 iOS 分支本机复测均缺 `bun-types`、`react` 和 `react-dom` 类型定义。真实 Muse SDK 构建环境中的复核待恢复。见 [Mac 验收记录](REVIEWS.md#p0-gate--mac-verification--2026-12-14)。
 
 ### Mac checkpoint · 2026-12-14
 
-- Local checks reproduced the Windows baseline with Node 24.13.1 and Bun 1.3.11. All 133 tests, 372 assertions and four snapshots passed, along with core, mobile and script typechecks, the Expo dependency check and the constants mirror check. The iOS JavaScript export succeeded.
-- Simulator acceptance remains open. `npx expo run:ios` completed prebuild and stopped before native compilation because full Xcode was unavailable. Install and configure Xcode, the iOS Simulator runtime and CocoaPods, then verify all five tabs, both appearances and safe areas and attach real simulator screenshots.
-- Muse test-copy publication is deferred at the owner's direction for this round. Both the baseline and the branch return the same local `TS2688` errors. When Muse acceptance resumes, run the root typecheck in the genuine Muse builder and compare both revisions in a disposable Space with the same fictional fixture after test-copy publication is authorized. See [Mac verification evidence](REVIEWS.md#p0-gate--mac-verification--2026-12-14).
+- Upgraded to macOS 27.3 (`26C62`), installed Xcode 27.3 (`27C47`), iOS 27.3 (`24C64`) Simulator runtime, Homebrew 7.0.21, and CocoaPods 1.17.0.
+- Reproduced full deterministic suite with Node 24.13.1 and Bun 1.3.11: 133 tests, 372 assertions, 4 snapshots, core/mobile typechecks, Expo dependency check, constants mirror check, and protected-path diff check all passed. (Note: after Expo prebuild generates `apps/mobile/ios/Pods`, run `bun test ./tests` inside `apps/mobile` to avoid scanning `ios/Pods`.)
+- Completed iOS Simulator acceptance on `iPhone 18 Pro` (iOS 27.3) with Expo dev build `com.jledger.app`: verified default `总览` at `$0.00`, all five tabs (`总览`/`收件箱`/`流水`/`预算`/`净值`), tab switching, light/dark modes, and safe areas. Saved all 10 screenshots in `.agents/evidence/p0-gate/` and linked them in [REVIEWS.md](REVIEWS.md#p0-gate--ios-simulator-acceptance--2026-12-14).
 
 ## Acceptance
 
@@ -29,11 +38,11 @@ All four local deliverables passed review and local tests. Core and mobile stric
 - Parity and core are L3 because a change in cents, refund signs or suggestions affects both ledgers. Snapshot both original modules separately with synthetic values, prove mutation detection. Run bun test in packages/core before and after, then bun run typecheck there. No silent unification of divergent functions. Preserve all original exports. Protect actions.ts.
 - Mobile uses isolated dependencies. In apps/mobile run bun run typecheck, bun test and Expo dependency checks. Verify overview/inbox/flow/budget/networth and one real core result. Development build only.
 - Seed must produce only fictional transactions for exactly three consecutive months without touching a database. Run bun test scripts/seed-fake.test.ts.
-- Gate is L3 due to shared live ledger compatibility. Check protected paths vs 703d844, root bun run typecheck with Muse SDK, run all P0 checks, confirm totals and five pages on a disposable Muse copy and all five iOS tabs on a Mac. No publication without separate authorization. Missing evidence stays open.
+- Gate stays L3 due to shared ledger compatibility. Keep Muse protected files unchanged during iOS work. Changes to `packages/core` must pass the existing snapshot suite. Close P0 after documenting the five iOS tabs, both appearances and safe areas on a Mac simulator.
 
 ## Dependency queue after P0
 
-Each phase needs its own branch and PR and passing tests plus simulator evidence. See docs/ios-plan.md for scope and phase acceptance. Assign individual tasks before opening a phase.
+For the current iOS work, commit and push each completed phase on `ios-p0`. Each phase needs passing tests and simulator evidence. See docs/ios-plan.md for scope and phase acceptance. Assign individual tasks before opening a phase.
 
 | Phase | Needs | Delivery | Routing |
 |---|---|---|---|

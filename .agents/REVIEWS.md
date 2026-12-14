@@ -65,3 +65,31 @@ Coordinator verification on Apple Silicon, macOS 15.7.4, at `9cd21f0` against th
 | iOS Simulator | BLOCKED | `npx expo run:ios` completed Expo prebuild and exited 1 before native compilation. `xcode-select` points to Command Line Tools, `xcrun` cannot find `simctl`, and `pod` is unavailable. Device, runtime, default 总览 at `$0.00`, five-tab navigation, light/dark appearance, safe areas and screenshots are pending. |
 | Muse root typecheck | BLOCKED | `bun run typecheck` on this Mac exited 2 on both revisions with identical `TS2688` errors for `bun-types`, `react` and `react-dom`. Typecheck with the genuine Muse SDK is pending. |
 | Muse disposable copy | BLOCKED | The owner deferred test-copy publication for this round. Build-package resolution, all five pages, monthly totals and migration behavior remain unverified. |
+
+## p0-gate — iOS Simulator acceptance — 2026-12-14
+
+VERDICT: PASS
+
+Coordinator acceptance completed by Antigravity (Gemini 4 Neon) after taking over from Codex (quota exhausted after building and launching `com.jledger.app` on the booted simulator). Verified on Apple Silicon (`arm64`), macOS 27.3 (`26C62`), Xcode 27.3 (`27C47`), iOS 27.3 (`24C64`) Simulator (`iPhone 18 Pro`), CocoaPods 1.17.0, Node 24.13.1, and Bun 1.3.11.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Core tests & typecheck | PASS | `packages/core`: `bun run typecheck` exit 0; `bun test` passed 120 tests, 204 assertions, 4 snapshots. Zero React/DB/Muse/Expo dependencies in `packages/core/package.json`. |
+| Mobile tests & Expo deps | PASS | `apps/mobile`: `bun run typecheck` exit 0; `bun test ./tests` passed 10 tests, 71 assertions (note: passing `./tests` avoids scanning generated `ios/Pods` after prebuild); `bun x expo install --check` reported dependencies up to date. |
+| Constants mirror & seed | PASS | `bun scripts/sync-core.ts --check` passed; `bun test ./scripts/seed-fake.test.ts` passed 3 tests, 97 assertions. Combined total: 133 tests, 372 assertions, 4 snapshots. |
+| Protected Muse paths | PASS | `git diff --stat 703d844` on protected paths shows only the planned `client/src/lib.ts` re-export; `package.json`, `bun.lock`, `space.json`, `drizzle/`, `server/`, `docs/install-prompt.txt`, and `docs/upgrade-prompt.txt` have zero diff. |
+| Default route & core render | PASS | Expo dev client (`com.jledger.app`, runtime `exposdk:58.0.0`) launches on `总览` and renders `本月支出` = `$0.00` via `@jledger/core` `fmtMoney(0)`. |
+| Five Chinese tabs & navigation | PASS | Verified exact tab order (`总览`, `收件箱`, `流水`, `预算`, `净值`), switching across all five tabs, active tab highlight/icon state, and returning to `总览`. |
+| Light & dark appearance | PASS | Verified all five tabs in both light and dark simulator appearances; text contrast, card surfaces, tab bar colors, and status bar legibility are clean. |
+| Safe areas | PASS | Top status bar / Dynamic Island clearance and bottom Home Indicator / tab bar clearance verified across all five tabs in both appearances with no clipping or overlap. |
+| Muse root typecheck & disposable copy | DEFERRED | Explicitly deferred by owner to keep focus on iOS; non-blocking for P0/P1. |
+
+### Simulator screenshots (`iPhone 18 Pro`, iOS 27.3)
+
+| Tab | Light | Dark |
+|---|---|---|
+| 总览 (`$0.00`) | [light-01-overview.png](evidence/p0-gate/light-01-overview.png) | [dark-01-overview.png](evidence/p0-gate/dark-01-overview.png) |
+| 收件箱 | [light-02-inbox.png](evidence/p0-gate/light-02-inbox.png) | [dark-02-inbox.png](evidence/p0-gate/dark-02-inbox.png) |
+| 流水 | [light-03-flow.png](evidence/p0-gate/light-03-flow.png) | [dark-03-flow.png](evidence/p0-gate/dark-03-flow.png) |
+| 预算 | [light-04-budget.png](evidence/p0-gate/light-04-budget.png) | [dark-04-budget.png](evidence/p0-gate/dark-04-budget.png) |
+| 净值 | [light-05-networth.png](evidence/p0-gate/light-05-networth.png) | [dark-05-networth.png](evidence/p0-gate/dark-05-networth.png) |

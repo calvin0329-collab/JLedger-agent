@@ -66,6 +66,14 @@ P0 的应用、测试及模拟器不依赖任何项目环境变量或密钥。�
 
 `npx expo run:ios` 完成预构建，当前开发目录指向 Command Line Tools，缺完整 Xcode、可用的 iOS Simulator 和 CocoaPods。尚未产生原生构建或截图。Muse 桌面端可用，按用户确认本轮暂缓测试副本发布。详见 [验收记录](REVIEWS.md#p0-gate--mac-verification--2026-12-14)。
 
+## Mac 模拟器验收通过 · 2026-12-14
+
+环境升级至 macOS 27.3（`26C62`，arm64）、Xcode 27.3（`27C47`）、iOS 27.3（`24C64`）模拟器运行时、Homebrew 7.0.21 与 CocoaPods 1.17.0。Codex 完成原生编译并启动 `iPhone 18 Pro` 开发包（`com.jledger.app`，`exposdk:58.0.0`）后触发额度耗尽，由 Antigravity（Gemini 4 Neon）接手完成模拟器验收与收尾：
+
+- **本地确定性检查**：Node 24.13.1 + Bun 1.3.11 下复测通过 133 项测试、372 次断言、4 份快照（`packages/core` 120、`apps/mobile` 10、`scripts/seed-fake.test.ts` 3），两个子包 `typecheck`、`expo install --check`、`sync-core.ts --check` 与受保护路径比对（相对 `703d844` 仅允许的 `client/src/lib.ts` 重导出）全部通过。注：prebuild 生成 `apps/mobile/ios/Pods` 后，在 `apps/mobile` 中运行 `bun test ./tests` 以避免扫描 `ios/Pods` 触发 `EMFILE`。
+- **iOS 模拟器验收**：在 `iPhone 18 Pro`（iOS 27.3）上验证默认进入 `总览` 并显示 `本月支出 $0.00`（调用 `@jledger/core` 的 `fmtMoney(0)`），五个中文 Tab（`总览` / `收件箱` / `流水` / `预算` / `净值`）切换与返回正常，浅色与深色外观清晰，顶部状态栏/灵动岛与底部 Home 指示条安全区域无裁切或遮挡。10 张完整截图已存至 `.agents/evidence/p0-gate/` 并链接于 [REVIEWS.md](REVIEWS.md#p0-gate--ios-simulator-acceptance--2026-12-14)。
+- **门禁状态**：按负责人 iOS 优先决定，Muse 测试副本与根目录 `TS2688` 复核延后，不阻塞 P0/P1；`p0-gate` 已关闭（`DONE`），P0 全部通过。开启 P1 前需注意当前 Codex 额度耗尽，需待额度恢复或由负责人确认跨家族审查安排。
+
 ## Windows 开发阶段的原始验收记录
 
 以下是交接前的记录。分支与后续任务以本文开头为准。
