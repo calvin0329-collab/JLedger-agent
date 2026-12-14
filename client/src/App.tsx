@@ -22,6 +22,8 @@ import { FlowTab, type FlowPreset } from "./Flow";
 import { BudgetTab } from "./Budget";
 import { NetWorthTab } from "./NetWorth";
 import { TxForm } from "./TxForm";
+import { SpotlightSearch, TxDetailSheet } from "./Spotlight";
+import type { Tx } from "./ui";
 import { BottomSheet } from "./ui";
 import { currentMonth } from "./lib";
 
@@ -80,7 +82,8 @@ function AppShell() {
   const [drillCategory, setDrillCategory] = useState<string | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
   const [flowPreset, setFlowPreset] = useState<FlowPreset | null>(null);
-  const [searchNonce, setSearchNonce] = useState(0);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [detailTx, setDetailTx] = useState<Tx | null>(null);
   // Bumped on every tab-bar tap: remounting the tab's root clears any
   // sub-page state (drill-down, filters, expanded cards) so a tap on a
   // tab always lands on that tab's home, even when it's already active.
@@ -148,9 +151,6 @@ function AppShell() {
   }, []);
 
   function goTab(next: Tab) {
-    // A plain tab tap must clear any earlier search intent, or the
-    // remounted flow page would reopen the search field on its own.
-    setSearchNonce(0);
     // Leaving a subpage via the tab bar pushes a root entry, so the
     // browser back button still returns to that subpage.
     if (drillCategory !== null || manageOpen) {
@@ -174,10 +174,14 @@ function AppShell() {
   }
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+    <div className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
 
-      <main className="mx-auto w-full max-w-xl px-4 pb-[calc(10.5rem+env(safe-area-inset-bottom))] pt-4">
+      {/* Bottom padding clears the 52px floating tab bar plus its
+          bottom offset, so the last row scrolls fully into view
+          above the bar. --twsa-safe-area-inset-bottom is
+          env(safe-area-inset-bottom) with the platform shim. */}
+      <main className="mx-auto w-full max-w-xl px-4 pb-[calc(96px+var(--twsa-safe-area-inset-bottom,0px))] pt-4">
         {manageOpen ? (
           <CategoryManager onBack={closeSubPage} />
         ) : (
@@ -209,7 +213,6 @@ function AppShell() {
             month={month}
             accounts={accounts}
             preset={flowPreset}
-            focusNonce={searchNonce}
             onAdd={() => setFormOpen(true)}
             onMonthChange={setMonth}
           />
@@ -227,26 +230,42 @@ function AppShell() {
         )}
       </main>
 
-      {/* bottom fade so content scrolls under the glass tab bar */}
+      {/* Bottom fade mask: transparent at the top to the page
+          background at the screen bottom, so content scrolling under
+          the floating bar is cleanly hidden instead of peeking out
+          half-readable around the pill. */}
       <div
         aria-hidden
-        className="pointer-events-none fixed inset-x-0 bottom-0 z-10 h-[76px]"
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-10 h-[calc(96px+var(--twsa-safe-area-inset-bottom,0px))]"
         style={{
           background:
-            "linear-gradient(to top, color-mix(in srgb, var(--bg) 80%, transparent) 0%, transparent 100%)",
+            "linear-gradient(to bottom, transparent 0%, var(--bg) 58%)",
         }}
       />
 
-      {/* floating glass tab bar + separate search button (spec §1/§2) */}
+      {/* Floating glass tab bar + separate search button. Fixed just
+          above the iOS home-indicator area — bottom is
+          max(12px, env(safe-area-inset-bottom)), never a hard-coded
+          host-bar height — and stretched to the same 16px side
+          insets as the content cards. No ancestor carries a
+          transform/filter/perspective, so fixed stays viewport-fixed.
+          The nav takes taps across its whole strip: nesting
+          pointer-events-auto glass buttons inside a
+          pointer-events-none shell breaks hit-testing on iOS
+          WebKit (the search button went dead on device while the
+          tab pill, a div wrapping buttons, still worked). */}
       <nav
         aria-label="主导航"
-        className="fixed inset-x-0 bottom-0 z-20 pb-[max(1.375rem,env(safe-area-inset-bottom))]"
+        className="fixed inset-x-0 z-20"
+        style={{
+          bottom: "max(12px, var(--twsa-safe-area-inset-bottom, 0px))",
+        }}
       >
-        <div className="mx-auto flex w-full max-w-xl items-end justify-center gap-1.5 px-3 sm:gap-2 sm:px-4">
+        <div className="mx-auto flex w-full max-w-xl items-stretch gap-3 px-4">
           <div
             role="tablist"
             aria-label="账本页面"
-            className="glass flex rounded-full p-1.5"
+            className="glass flex h-[52px] flex-1 rounded-full p-1"
           >
             {TABS.map(({ id, label, Icon }) => {
               const selected = tab === id;
@@ -258,7 +277,7 @@ function AppShell() {
                   aria-selected={selected}
                   aria-label={id === "inbox" && pendingCount > 0 ? `收件箱，${pendingCount} 笔待核实` : label}
                   onClick={() => goTab(id)}
-                  className="press-scale relative flex min-w-[46px] flex-col items-center rounded-full px-1.5 py-1.5 sm:min-w-[52px] sm:px-2.5"
+                  className="press-scale relative flex min-w-0 flex-1 flex-col items-center justify-center rounded-full px-0.5 py-0.5"
                   style={{
                     color: selected
                       ? "var(--tab-selected-text)"
@@ -274,7 +293,7 @@ function AppShell() {
                   )}
                   <span className="relative">
                     <Icon
-                      size={23}
+                      size={21}
                       strokeWidth={2}
                       fill={selected ? "currentColor" : "none"}
                       fillOpacity={selected ? 0.22 : 0}
@@ -283,14 +302,14 @@ function AppShell() {
                     {id === "inbox" && pendingCount > 0 && (
                       <span
                         aria-hidden
-                        className="tnum absolute -right-2.5 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] font-bold text-white"
+                        className="tnum absolute -right-2 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] font-bold text-white"
                         style={{ background: "var(--expense)" }}
                       >
                         {pendingCount}
                       </span>
                     )}
                   </span>
-                  <span className="relative mt-0.5 text-[10px] font-semibold">
+                  <span className="relative whitespace-nowrap text-[10px] font-semibold leading-tight">
                     {label}
                   </span>
                 </button>
@@ -300,12 +319,8 @@ function AppShell() {
           <button
             type="button"
             aria-label="搜索流水"
-            onClick={() => {
-              // Already on 流水: just expand/focus search, keep filters.
-              if (tab !== "flow") goTab("flow");
-              setSearchNonce((n) => n + 1);
-            }}
-            className="glass press-scale flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-[var(--text)] sm:h-14 sm:w-14"
+            onClick={() => setSearchOpen(true)}
+            className="glass press-scale flex h-[52px] w-[52px] shrink-0 items-center justify-center self-center rounded-full text-[var(--text)]"
           >
             <Search size={24} aria-hidden />
           </button>
@@ -318,6 +333,20 @@ function AppShell() {
         <BottomSheet label="记一笔" onClose={() => setFormOpen(false)}>
           <TxForm accounts={accounts} onDone={() => setFormOpen(false)} />
         </BottomSheet>
+      )}
+
+      {/* Spotlight search floats over whatever tab is current; picking
+          a result closes it and opens that transaction's detail. */}
+      <SpotlightSearch
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onSelect={(tx) => {
+          setSearchOpen(false);
+          setDetailTx(tx);
+        }}
+      />
+      {detailTx && (
+        <TxDetailSheet tx={detailTx} onClose={() => setDetailTx(null)} />
       )}
     </div>
   );

@@ -248,14 +248,12 @@ export function FlowTab({
   month,
   accounts,
   preset,
-  focusNonce,
   onAdd,
   onMonthChange,
 }: {
   month: string;
   accounts: Account[];
   preset: FlowPreset | null;
-  focusNonce: number;
   onAdd: () => void;
   onMonthChange: (month: string) => void;
 }) {
@@ -280,18 +278,12 @@ export function FlowTab({
       setSubcategoryFilter(preset.subcategory);
     if (preset.query !== undefined) {
       setSearch(preset.query);
-      if (preset.query) setSearchOpen(true);
+      if (preset.query) {
+        setSearchOpen(true);
+        requestAnimationFrame(() => searchRef.current?.focus());
+      }
     }
   }, [preset]);
-
-  // The bottom search button expands the search field and focuses it;
-  // there is no permanent search box (Neon P1-7).
-  useEffect(() => {
-    if (focusNonce > 0) {
-      setSearchOpen(true);
-      requestAnimationFrame(() => searchRef.current?.focus());
-    }
-  }, [focusNonce]);
 
   const flow = useQuery({
     queryKey: ["flow", month, dateFilter, categoryFilter, subcategoryFilter, search],

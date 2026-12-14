@@ -238,3 +238,78 @@ h1 {
 @media (prefers-reduced-motion: reduce) {
   .sheet-enter { animation: none; }
 }
+
+/* Spotlight search: the bar rises from the bottom magnifier's corner
+ * and fades in; results follow a beat later; closing reverses both.
+ * The backdrop just fades its dim/blur layer. */
+@keyframes spotlight-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes spotlight-backdrop-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes spotlight-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(62dvh) scale(0.82);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes spotlight-bar-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(62dvh) scale(0.82);
+  }
+}
+@keyframes spotlight-results-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes spotlight-results-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.spotlight-backdrop {
+  animation: spotlight-backdrop-in 200ms ease-out;
+}
+.spotlight-backdrop.spotlight-closing {
+  animation: spotlight-backdrop-out 200ms ease-in forwards;
+}
+.spotlight-bar {
+  transform-origin: 92% 100%;
+  animation: spotlight-bar-in 260ms cubic-bezier(0.32, 0.72, 0.24, 1);
+}
+.spotlight-bar.spotlight-closing {
+  animation: spotlight-bar-out 200ms ease-in forwards;
+}
+.spotlight-results {
+  animation: spotlight-results-in 240ms ease-out 60ms backwards;
+}
+.spotlight-results.spotlight-closing {
+  animation: spotlight-results-out 160ms ease-in forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .spotlight-backdrop,
+  .spotlight-backdrop.spotlight-closing,
+  .spotlight-bar,
+  .spotlight-bar.spotlight-closing,
+  .spotlight-results,
+  .spotlight-results.spotlight-closing {
+    animation: none;
+  }
+}

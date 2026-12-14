@@ -1,6 +1,6 @@
 // Client-side mirror of the base taxonomy (server enforces the same list).
 // Neon scheme: Kids & Education is its own category; 酒水 stays top-level
-// and school lunch provider stays Dining · 孩子午餐.
+// and the school lunch provider stays Dining · 孩子午餐.
 
 export const EXPENSE_CATEGORIES = [
   "Housing",
@@ -151,7 +151,7 @@ export function classifyLineItem(nameInput: string, category: string): string {
 
 const SUBCATEGORY_KEYWORD_RULES: Record<string, [readonly string[], string][]> = {
   Dining: [
-    // school lunch provider stays Dining · 孩子午餐 under the Neon scheme.
+    // the school lunch provider stays Dining · 孩子午餐 under the Neon scheme.
     [["kidssential", "lunch program", "学校午餐", "孩子午餐"], "孩子午餐"],
     [["sweet fries", "cheese crackers", "yogurt parfait", "甜点", "蛋糕", "小吃", "bakery", "面包房", "ladurée", "laduree", "patisserie", "马卡龙", "macaron", "cracker", "parfait"], "小吃甜点"],
     [["咖啡", "奶茶", "coffee", "cafe", "café", "tim hortons", "starbucks", "茶饮", "果汁", "juice"], "咖啡奶茶"],
@@ -336,7 +336,6 @@ const KIDS_COURSE_KEYWORDS = [
 ] as const;
 
 const CHILD_CONTEXT_KEYWORDS = [
-  "child",
   "child",
   "孩子",
   "儿童",
@@ -912,7 +911,7 @@ export function findRefundPairs<T extends RefundPairTx>(
               .filter(
                 (w) =>
                   w.length >= 4 &&
-                  !["club", "club", "member", "charge"].includes(w),
+                  !["club", "member", "charge"].includes(w),
               ),
           );
         const positiveTokens = tokens(`${positive.merchant} ${positive.note}`);

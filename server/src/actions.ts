@@ -13,7 +13,7 @@
 //  - Categories come from the fixed taxonomy in constants.ts.
 
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
-import { and, asc, desc, eq, gte, inArray, like, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lt, sql } from "drizzle-orm";
 import * as schema from "./schema";
 import {
 ACCOUNT_KINDS,
@@ -51,6 +51,7 @@ const TX_QUERY_KEYS = [
   ["flow"],
   ["merchantSummary"],
   ["categoryDetail"],
+  ["spotlightSearch"],
   ["netWorth"],
   ["categories"],
   ["categoryProposals"],
@@ -169,6 +170,42 @@ function toTxOut(row: TxRow): TxOut {
     proposedCategory: row.proposedCategory ?? null,
     proposedSubcategory: row.proposedSubcategory ?? null,
   };
+}
+
+/** The one search predicate shared by listTransactions, listFlow and
+ * the Spotlight searchTransactions: merchant, note, subcategory,
+ * line-item names, and the category under both its canonical key and
+ * its Chinese display name ("groceries" and "买菜" find the same rows)
+ * even though only the Chinese name is ever displayed. `q` is already
+ * trimmed and lowercased, and non-empty. */
+function matchesSearchQuery(
+  row: TxRow,
+  q: string,
+  displayByName: Map<string, string>,
+): boolean {
+  return (
+    row.merchant.toLowerCase().includes(q) ||
+    row.note.toLowerCase().includes(q) ||
+    row.category.toLowerCase().includes(q) ||
+    (displayByName.get(row.category) ?? "").toLowerCase().includes(q) ||
+    (CATEGORY_SEED[row.category]?.displayName ?? "")
+      .toLowerCase()
+      .includes(q) ||
+    (row.subcategory ?? "").toLowerCase().includes(q) ||
+    parseLineItems(row.lineItems ?? "[]").some((i) =>
+      i.name.toLowerCase().includes(q),
+    )
+  );
+}
+
+async function searchDisplayByName(
+  ctx: Ctx,
+  q: string,
+): Promise<Map<string, string>> {
+  if (!q) return new Map();
+  return new Map(
+    (await loadTaxonomy(ctx)).categories.map((c) => [c.name, c.displayName]),
+  );
 }
 
 /** Signed balance effect of one confirmed transaction on one account. */
@@ -575,7 +612,7 @@ async function learnRule(
 
 /**
  * Multi-purpose merchants must not be learned as a blanket merchant
- * rule: membership club spans lessons, dues, dining and clothing, and
+ * rule: A membership club spans lessons, dues, dining and clothing, and
  * Costco spans groceries and the food court. Their entries classify
  * by content (Neon rules / note) every time.
  */
@@ -1431,6 +1468,8 @@ async function generateTidyProposals(
   }
 }
 
+// ---------- actions ----------
+
 export const Actions = {
   submitForReview: defineAction({
     description:
@@ -2173,34 +2212,9 @@ export const Actions = {
         });
       }
       const q = args.query.trim().toLowerCase();
-      // The English canonical key and the Chinese display name are
-      // both search aliases ("groceries" and "买菜" find the same rows)
-      // even though only the Chinese name is ever displayed.
-      const displayByName = q
-        ? new Map(
-            (await loadTaxonomy(ctx)).categories.map((c) => [
-              c.name,
-              c.displayName,
-            ]),
-          )
-        : new Map<string, string>();
+      const displayByName = await searchDisplayByName(ctx, q);
       const filtered = q
-        ? result.filter(
-            (r) =>
-              r.merchant.toLowerCase().includes(q) ||
-              r.note.toLowerCase().includes(q) ||
-              r.category.toLowerCase().includes(q) ||
-              (displayByName.get(r.category) ?? "")
-                .toLowerCase()
-                .includes(q) ||
-              (CATEGORY_SEED[r.category]?.displayName ?? "")
-                .toLowerCase()
-                .includes(q) ||
-              (r.subcategory ?? "").toLowerCase().includes(q) ||
-              parseLineItems(r.lineItems ?? "[]").some((i) =>
-                i.name.toLowerCase().includes(q),
-              ),
-          )
+        ? result.filter((r) => matchesSearchQuery(r, q, displayByName))
         : result;
       return { items: filtered.map(toTxOut) };
     },
@@ -2253,36 +2267,40 @@ export const Actions = {
         });
       }
       const q = args.query.trim().toLowerCase();
-      // The English canonical key and the Chinese display name are
-      // both search aliases ("groceries" and "买菜" find the same rows)
-      // even though only the Chinese name is ever displayed.
-      const displayByName = q
-        ? new Map(
-            (await loadTaxonomy(ctx)).categories.map((c) => [
-              c.name,
-              c.displayName,
-            ]),
-          )
-        : new Map<string, string>();
+      const displayByName = await searchDisplayByName(ctx, q);
       const filtered = q
-        ? result.filter(
-            (r) =>
-              r.merchant.toLowerCase().includes(q) ||
-              r.note.toLowerCase().includes(q) ||
-              r.category.toLowerCase().includes(q) ||
-              (displayByName.get(r.category) ?? "")
-                .toLowerCase()
-                .includes(q) ||
-              (CATEGORY_SEED[r.category]?.displayName ?? "")
-                .toLowerCase()
-                .includes(q) ||
-              (r.subcategory ?? "").toLowerCase().includes(q) ||
-              parseLineItems(r.lineItems ?? "[]").some((i) =>
-                i.name.toLowerCase().includes(q),
-              ),
-          )
+        ? result.filter((r) => matchesSearchQuery(r, q, displayByName))
         : result;
       return { items: filtered.map(toTxOut) };
+    },
+  }),
+
+  searchTransactions: defineAction({
+    description:
+      "Spotlight search across the whole ledger (all months, confirmed and pending): matches merchant, note, subcategory, line-item names, and category by canonical key or Chinese display name, newest first, capped at 30 rows. Empty query returns no rows.",
+    request: z.object({
+      query: z.string().max(120).default(""),
+    }),
+    response: z.object({ items: z.array(txOut) }),
+    async handler(ctx, args) {
+      const q = args.query.trim().toLowerCase();
+      if (!q) return { items: [] };
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.transactions)
+        .orderBy(
+          desc(schema.transactions.date),
+          desc(schema.transactions.time),
+          desc(schema.transactions.id),
+        );
+      const displayByName = await searchDisplayByName(ctx, q);
+      return {
+        items: rows
+          .filter((r) => matchesSearchQuery(r, q, displayByName))
+          .slice(0, 30)
+          .map(toTxOut),
+      };
     },
   }),
 
@@ -2439,7 +2457,7 @@ export const Actions = {
 
   getMerchantSummary: defineAction({
     description:
-      "Merchant-dimension totals for one month and its calendar year, optionally filtered by a merchant/note/line-item search string: confirmed expense (net of negative-expense refunds), confirmed income, pending expense/income, and counts per merchant. This is how a multi-category merchant such as membership club totals for the month/year while its entries stay classified by content.",
+      "Merchant-dimension totals for one month and its calendar year, optionally filtered by a merchant/note/line-item search string: confirmed expense (net of negative-expense refunds), confirmed income, pending expense/income, and counts per merchant. This is how a multi-category merchant such as a membership club totals for the month/year while its entries stay classified by content.",
     request: z.object({
       month: monthArg,
       query: z.string().max(120).default(""),

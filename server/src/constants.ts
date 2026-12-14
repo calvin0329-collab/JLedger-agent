@@ -3,7 +3,7 @@
 // Neon scheme (approved 2026-12-13): kids' education is its own expense
 // category; club spending is classified by what was bought (lessons, dues,
 // dining, clothing), with the merchant dimension carrying the club total.
-// 酒水 stays a top-level category and school lunch provider stays Dining · 孩子午餐.
+// 酒水 stays a top-level category and the school lunch provider stays Dining · 孩子午餐.
 
 export const EXPENSE_CATEGORIES = [
   "Housing",
@@ -188,8 +188,8 @@ export function classifyLineItem(nameInput: string, category: string): string {
 
 const SUBCATEGORY_KEYWORD_RULES: Record<string, [readonly string[], string][]> = {
   Dining: [
-    // school lunch provider is the kids' school lunch program (user-confirmed);
-    // "kidssential" stem covers school lunch provider / school lunch provider spellings.
+    // The school lunch provider is the kids' school lunch program (user-confirmed);
+    // "kidssential" stem covers the provider-name spellings.
     // It stays Dining · 孩子午餐 under the Neon scheme — never moved to
     // Kids & Education.
     [["kidssential", "lunch program", "学校午餐", "孩子午餐"], "孩子午餐"],
@@ -385,7 +385,6 @@ const KIDS_COURSE_KEYWORDS = [
 
 const CHILD_CONTEXT_KEYWORDS = [
   "child",
-  "child",
   "孩子",
   "儿童",
   "kids",
@@ -416,12 +415,12 @@ const COURSE_CONTEXT_KEYWORDS = [
 
 /**
  * Content-first rules from the Neon scheme. A multi-purpose merchant
- * such as membership club must never be classified by merchant alone:
- * children's lessons, club dues, bank penalties, the club restaurant
- * restaurant, and Club Gear clothing each land in a different
- * category, while the merchant dimension still totals the club.
+ * such as a membership club must never be classified by merchant alone:
+ * children's lessons, club dues, bank penalties, the club restaurant,
+ * and Club Gear clothing each land in a different category, while the
+ * merchant dimension still totals the club.
  * These rules therefore outrank a learned blanket merchant rule in
- * the smart suggestion engine. school lunch provider is the explicit
+ * the smart suggestion engine. The school lunch provider is the explicit
  * exception that stays Dining · 孩子午餐.
  */
 export function specificContentSuggestion(

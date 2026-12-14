@@ -11,7 +11,12 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import {
   Check,
   CheckCircle2,
@@ -87,6 +92,103 @@ function hasMismatch(tx: Tx): boolean {
     tx.lineItems.length > 0 &&
     tx.lineItems.reduce((sum, i) => sum + i.amountCents, 0) !== tx.amountCents
   );
+}
+
+/** Optimistic inbox actions (approve / swipe-approve / delete / undo /
+ * category edits): the card leaves or updates the moment the user acts,
+ * a failed save rolls just that row back and surfaces a notice, and
+ * reconciliation refetches only when the last in-flight inbox action
+ * settles — otherwise a refetch started by an earlier approval could
+ * return before a later one lands on the server and bounce its card
+ * back into the list (double-card jump). All inbox mutations share
+ * one mutation key so `isMutating` can count them. */
+const INBOX_ACTION_KEY = ["inbox-action"] as const;
+
+type PendingData = ApiResponse<typeof api, "listPending">;
+type PendingTx = PendingData["items"][number];
+
+function settleInbox(
+  queryClient: QueryClient,
+  invalidate: (qc: QueryClient) => void,
+): void {
+  if (
+    queryClient.isMutating({ mutationKey: [...INBOX_ACTION_KEY] }) === 1
+  ) {
+    invalidate(queryClient);
+  }
+}
+
+/** Cancel any in-flight refetch of a list (so it cannot overwrite the
+ * optimistic state with stale rows) and snapshot it for rollback. */
+async function snapshotList<T extends { id: number }>(
+  queryClient: QueryClient,
+  key: string,
+): Promise<{ items: T[] } | undefined> {
+  await queryClient.cancelQueries({ queryKey: [key] });
+  return queryClient.getQueryData<{ items: T[] }>([key]);
+}
+
+function removeFromList<T extends { id: number }>(
+  queryClient: QueryClient,
+  key: string,
+  ids: ReadonlySet<number>,
+): void {
+  queryClient.setQueryData<{ items: T[] }>([key], (old) =>
+    old ? { items: old.items.filter((t) => !ids.has(t.id)) } : old,
+  );
+}
+
+/** Roll back removed rows into the current list at their original
+ * positions, without clobbering other rows' optimistic changes. */
+function restoreToList<T extends { id: number }>(
+  queryClient: QueryClient,
+  key: string,
+  previous: { items: T[] } | undefined,
+  ids: ReadonlySet<number>,
+): void {
+  if (!previous) return;
+  queryClient.setQueryData<{ items: T[] }>([key], (old) => {
+    if (!old) return previous;
+    const present = new Set(old.items.map((t) => t.id));
+    const items = [...old.items];
+    previous.items.forEach((tx, index) => {
+      if (ids.has(tx.id) && !present.has(tx.id)) {
+        items.splice(Math.min(index, items.length), 0, tx);
+      }
+    });
+    return { items };
+  });
+}
+
+function patchPendingRow(
+  queryClient: QueryClient,
+  id: number,
+  patch: Partial<PendingTx>,
+): void {
+  queryClient.setQueryData<PendingData>(["pending"], (old) =>
+    old
+      ? {
+          items: old.items.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+        }
+      : old,
+  );
+}
+
+/** Roll back only the fields an optimistic patch touched, from the
+ * snapshot row, leaving any newer optimistic edits to other fields. */
+function restorePendingPatch(
+  queryClient: QueryClient,
+  previous: PendingData | undefined,
+  id: number,
+  patch: Partial<PendingTx>,
+): void {
+  const before = previous?.items.find((t) => t.id === id);
+  if (!before) return;
+  const restored: Partial<PendingTx> = {};
+  for (const key of Object.keys(patch) as (keyof PendingTx)[]) {
+    Object.assign(restored, { [key]: before[key] });
+  }
+  patchPendingRow(queryClient, id, restored);
 }
 
 const SWIPE_THRESHOLD = 72;
@@ -229,13 +331,18 @@ function InboxCard({
   tx,
   onCollapse,
   onResolved,
+  onActionError,
   startEditing = false,
 }: {
   tx: Tx;
   onCollapse: () => void;
-  /** Called after this row leaves the inbox (approved or deleted) so
-   * the list can auto-expand the next one. */
+  /** Called as this row leaves the inbox (approved or deleted,
+   * optimistically) so the list can auto-expand the next one. */
   onResolved?: (id: number) => void;
+  /** Approve/delete failures surface at list level: by the time the
+   * server answers, this card has already left the list (optimistic
+   * removal), so a card-local error would never be seen. */
+  onActionError?: (message: string) => void;
   startEditing?: boolean;
 }) {
   const queryClient = useQueryClient();
@@ -248,60 +355,127 @@ function InboxCard({
   const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
+  // Category / subcategory / note edits are optimistic, mirroring the
+  // server's side effects (a category change drops the old line items
+  // and any riding proposal, and clears an incompatible subcategory),
+  // so the pickers never snap back while the save is in flight.
   const update = useMutation({
+    mutationKey: [...INBOX_ACTION_KEY],
     mutationFn: async (args: Parameters<typeof api.updateTransaction>[0]) =>
       await api.updateTransaction(args),
-    onSuccess: () => invalidatePendingEdit(queryClient),
-    onError: (e) => setError(e instanceof Error ? e.message : "保存失败"),
+    onMutate: async (args) => {
+      const previous = await snapshotList<PendingTx>(queryClient, "pending");
+      const patch: Partial<PendingTx> = {};
+      if (args.category !== undefined) {
+        patch.category = args.category;
+        if (args.category !== tx.category) {
+          patch.subcategory = subsFor(args.category).includes(tx.subcategory)
+            ? tx.subcategory
+            : "";
+          patch.lineItems = [];
+          patch.proposedCategory = null;
+          patch.proposedSubcategory = null;
+          patch.suggestionConfidence = "";
+          patch.suggestionNote = "";
+        }
+      }
+      if (args.subcategory !== undefined && tx.lineItems.length === 0) {
+        // With line items the server derives the row subcategory from
+        // the items and ignores a row-level pick, so patching it here
+        // would bounce back on the settle refetch.
+        patch.subcategory = args.subcategory;
+        if (args.subcategory !== tx.subcategory) {
+          patch.proposedCategory = null;
+          patch.proposedSubcategory = null;
+          patch.suggestionConfidence = "";
+          patch.suggestionNote = "";
+        }
+      }
+      if (args.note !== undefined) patch.note = args.note;
+      patchPendingRow(queryClient, tx.id, patch);
+      return { previous, patch };
+    },
+    onError: (e, _args, context) => {
+      if (context) {
+        restorePendingPatch(queryClient, context.previous, tx.id, context.patch);
+      }
+      setError(
+        e instanceof Error
+          ? `${e.message}（已恢复原样）`
+          : "保存失败，已恢复原样，请重试",
+      );
+    },
+    onSettled: () => settleInbox(queryClient, invalidatePendingEdit),
   });
   // Per-line-item subcategory edits are optimistic: the regrouping
   // shows instantly, and a failed save rolls the card back with a
   // visible note instead of silently keeping the wrong grouping.
   const itemSub = useMutation({
+    mutationKey: [...INBOX_ACTION_KEY],
     mutationFn: async (args: { lineItems: Tx["lineItems"] }) =>
       await api.updateTransaction({ id: tx.id, lineItems: args.lineItems }),
     onMutate: async (args) => {
-      await queryClient.cancelQueries({ queryKey: ["pending"] });
-      const previous =
-        queryClient.getQueryData<ApiResponse<typeof api, "listPending">>([
-          "pending",
-        ]);
-      queryClient.setQueryData<ApiResponse<typeof api, "listPending">>(
-        ["pending"],
-        (old) =>
-          old
-            ? {
-                items: old.items.map((t) =>
-                  t.id === tx.id ? { ...t, lineItems: args.lineItems } : t,
-                ),
-              }
-            : old,
-      );
-      return { previous };
+      const previous = await snapshotList<PendingTx>(queryClient, "pending");
+      patchPendingRow(queryClient, tx.id, { lineItems: args.lineItems });
+      return { previous, patch: { lineItems: args.lineItems } };
     },
     onError: (_e, _args, context) => {
-      if (context?.previous) {
-        queryClient.setQueryData(["pending"], context.previous);
+      if (context) {
+        restorePendingPatch(queryClient, context.previous, tx.id, context.patch);
       }
       setError("改小类没保存，已恢复原样，请重试");
     },
-    onSettled: () => invalidatePendingEdit(queryClient),
+    onSettled: () => settleInbox(queryClient, invalidatePendingEdit),
   });
+  // Approve / delete remove the card immediately and expand the next
+  // one; a failure puts the card back and reports at list level.
   const approve = useMutation({
+    mutationKey: [...INBOX_ACTION_KEY],
     mutationFn: async () => await api.approveTransaction({ id: tx.id }),
-    onSuccess: () => {
-      invalidateTx(queryClient);
+    onMutate: async () => {
+      const previous = await snapshotList<PendingTx>(queryClient, "pending");
+      removeFromList(queryClient, "pending", new Set([tx.id]));
       onResolved?.(tx.id);
+      return { previous };
     },
-    onError: (e) => setError(e instanceof Error ? e.message : "放行失败"),
+    onError: (e, _args, context) => {
+      restoreToList(
+        queryClient,
+        "pending",
+        context?.previous,
+        new Set([tx.id]),
+      );
+      onActionError?.(
+        e instanceof Error
+          ? `放行失败：${e.message}（卡片已恢复）`
+          : "放行失败，卡片已恢复，请重试",
+      );
+    },
+    onSettled: () => settleInbox(queryClient, invalidateTx),
   });
   const reject = useMutation({
+    mutationKey: [...INBOX_ACTION_KEY],
     mutationFn: async () => await api.rejectTransaction({ id: tx.id }),
-    onSuccess: () => {
-      invalidateTx(queryClient);
+    onMutate: async () => {
+      const previous = await snapshotList<PendingTx>(queryClient, "pending");
+      removeFromList(queryClient, "pending", new Set([tx.id]));
       onResolved?.(tx.id);
+      return { previous };
     },
-    onError: (e) => setError(e instanceof Error ? e.message : "删除失败"),
+    onError: (e, _args, context) => {
+      restoreToList(
+        queryClient,
+        "pending",
+        context?.previous,
+        new Set([tx.id]),
+      );
+      onActionError?.(
+        e instanceof Error
+          ? `删除失败：${e.message}（卡片已恢复）`
+          : "删除失败，卡片已恢复，请重试",
+      );
+    },
+    onSettled: () => settleInbox(queryClient, invalidateTx),
   });
 
   const groups = useMemo(() => itemGroups(tx), [tx]);
@@ -358,11 +532,17 @@ function InboxCard({
         <CategoryChipSelect
           tx={tx}
           ariaLabel={`大类 ${tx.merchant || tx.id}`}
-          onChange={(category) => update.mutate({ id: tx.id, category })}
+          onChange={(category) => {
+            setError(null);
+            update.mutate({ id: tx.id, category });
+          }}
         />
         <SubcategoryPicker
           tx={tx}
-          onChange={(subcategory) => update.mutate({ id: tx.id, subcategory })}
+          onChange={(subcategory) => {
+            setError(null);
+            update.mutate({ id: tx.id, subcategory });
+          }}
         />
         {tx.proposedCategory && (
           <span
@@ -514,8 +694,9 @@ function InboxCard({
           <span className="flex items-center gap-1">
             <button
               type="button"
+              disabled={reject.isPending}
               onClick={() => reject.mutate()}
-              className="rounded-full px-3 py-2 text-sm font-medium text-white"
+              className="rounded-full px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
               style={{ background: "var(--expense)" }}
             >
               确认删除
@@ -623,25 +804,42 @@ function RefundPairCard({
   expanded,
   onToggle,
   onResolved,
+  onActionError,
 }: {
   pair: RefundPair<Tx>;
   expanded: boolean;
   onToggle: () => void;
   onResolved?: (ids: number[]) => void;
+  onActionError?: (message: string) => void;
 }) {
   const queryClient = useQueryClient();
   const { labelFor } = useTaxonomy();
   const [error, setError] = useState<string | null>(null);
   const approveBoth = useMutation({
+    mutationKey: [...INBOX_ACTION_KEY],
     mutationFn: async () => {
       await api.approveTransaction({ id: pair.positive.id });
       await api.approveTransaction({ id: pair.negative.id });
     },
-    onSuccess: () => {
-      invalidateTx(queryClient);
-      onResolved?.([pair.positive.id, pair.negative.id]);
+    onMutate: async () => {
+      const ids = new Set([pair.positive.id, pair.negative.id]);
+      const previous = await snapshotList<PendingTx>(queryClient, "pending");
+      removeFromList(queryClient, "pending", ids);
+      onResolved?.([...ids]);
+      return { previous, ids };
     },
-    onError: (e) => setError(e instanceof Error ? e.message : "放行失败"),
+    onError: (e, _args, context) => {
+      if (context) {
+        restoreToList(queryClient, "pending", context.previous, context.ids);
+      }
+      const message =
+        e instanceof Error
+          ? `放行失败：${e.message}（卡片已恢复）`
+          : "放行失败，卡片已恢复，请重试";
+      if (onActionError) onActionError(message);
+      else setError(message);
+    },
+    onSettled: () => settleInbox(queryClient, invalidateTx),
   });
   const title =
     pair.positive.note.split("·")[0]?.trim() ||
@@ -725,11 +923,13 @@ function RefundPairCard({
             tx={pair.positive}
             onCollapse={onToggle}
             onResolved={(id) => onResolved?.([id])}
+            onActionError={onActionError}
           />
           <InboxCard
             tx={pair.negative}
             onCollapse={onToggle}
             onResolved={(id) => onResolved?.([id])}
+            onActionError={onActionError}
           />
         </>
       )}
@@ -850,39 +1050,116 @@ export function InboxTab() {
     queryFn: () => api.listRecentConfirmed({ limit: 50 }),
     enabled: segment === "posted",
   });
+  // Undo: the row leaves 已放行 immediately and reappears in 待核实
+  // (newest-first, approximated by id until the settle refetch);
+  // a failure puts it back in 已放行 and takes it out of 待核实.
   const unapprove = useMutation({
+    mutationKey: [...INBOX_ACTION_KEY],
     mutationFn: async (id: number) => await api.unapproveTransaction({ id }),
-    onSuccess: () => invalidateTx(queryClient),
-    onError: (e) =>
-      setAllResult(e instanceof Error ? e.message : "撤回失败，请重试"),
+    onMutate: async (id) => {
+      setAllResult(null);
+      const previousPosted = await snapshotList<PendingTx>(
+        queryClient,
+        "recentConfirmed",
+      );
+      const row = previousPosted?.items.find((t) => t.id === id);
+      removeFromList(queryClient, "recentConfirmed", new Set([id]));
+      if (row) {
+        queryClient.setQueryData<PendingData>(["pending"], (old) => {
+          if (!old || old.items.some((t) => t.id === id)) return old;
+          const items = [...old.items];
+          const at = items.findIndex((t) => t.id < id);
+          items.splice(at === -1 ? items.length : at, 0, row);
+          return { items };
+        });
+      }
+      return { previousPosted };
+    },
+    onError: (e, id, context) => {
+      restoreToList(
+        queryClient,
+        "recentConfirmed",
+        context?.previousPosted,
+        new Set([id]),
+      );
+      removeFromList(queryClient, "pending", new Set([id]));
+      setAllResult(
+        e instanceof Error
+          ? `撤回失败：${e.message}（已恢复）`
+          : "撤回失败，已恢复，请重试",
+      );
+    },
+    onSettled: () => settleInbox(queryClient, invalidateTx),
   });
+  // Swipe-right approve: card leaves and the next expands at once.
   const swipeApprove = useMutation({
+    mutationKey: [...INBOX_ACTION_KEY],
     mutationFn: async (ids: number[]) => {
       for (const id of ids) await api.approveTransaction({ id });
       return ids;
     },
-    onSuccess: (ids) => {
-      invalidateTx(queryClient);
+    onMutate: async (ids) => {
+      setAllResult(null);
+      const previous = await snapshotList<PendingTx>(queryClient, "pending");
+      removeFromList(queryClient, "pending", new Set(ids));
       handleResolved(ids);
+      return { previous, ids };
     },
-    onError: (e) =>
-      setAllResult(e instanceof Error ? e.message : "放行失败，请重试"),
+    onError: (e, _ids, context) => {
+      if (context) {
+        restoreToList(
+          queryClient,
+          "pending",
+          context.previous,
+          new Set(context.ids),
+        );
+      }
+      setAllResult(
+        e instanceof Error
+          ? `放行失败：${e.message}（卡片已恢复）`
+          : "放行失败，卡片已恢复，请重试",
+      );
+    },
+    onSettled: () => settleInbox(queryClient, invalidateTx),
   });
+  // Approve-all: every reconcilable card leaves at once; rows whose
+  // line items do not sum up stay (the server skips them too) and the
+  // result line reports them. A failure restores the removed cards.
   const approveAll = useMutation({
+    mutationKey: [...INBOX_ACTION_KEY],
     mutationFn: async () => await api.approveAllTransactions({}),
-    onSuccess: (r) => {
-      invalidateTx(queryClient);
+    onMutate: async () => {
+      setAllResult(null);
+      const previous = await snapshotList<PendingTx>(queryClient, "pending");
+      const ids = new Set(
+        (previous?.items ?? [])
+          .filter((t) => !hasMismatch(t))
+          .map((t) => t.id),
+      );
+      removeFromList(queryClient, "pending", ids);
       setExpandedId(null);
       setExpandedPairKey(null);
       setConfirmingAll(false);
+      return { previous, ids };
+    },
+    onSuccess: (r) => {
       setAllResult(
         r.skipped.length > 0
           ? `已放行 ${r.approved} 笔；${r.skipped.length} 笔明细对不平被跳过：${r.skipped.map((s) => s.merchant || `#${s.id}`).join("、")}`
           : `已放行全部 ${r.approved} 笔`,
       );
     },
-    onError: (e) =>
-      setAllResult(e instanceof Error ? e.message : "全部放行失败，请重试"),
+    onError: (e, _args, context) => {
+      if (context) {
+        restoreToList(queryClient, "pending", context.previous, context.ids);
+      }
+      setAllResult(
+        e instanceof Error
+          ? `全部放行失败：${e.message}（卡片已恢复）`
+          : "全部放行失败，卡片已恢复，请重试",
+      );
+    },
+    onSettled: () => settleInbox(queryClient, invalidateTx),
   });
 
   const items = pending.data?.items ?? [];
@@ -927,6 +1204,7 @@ export function InboxTab() {
    * surviving half of a refund pair first), so consecutive approvals
    * never need a tap to open the next card. */
   function handleResolved(removedIds: number[]) {
+    setAllResult(null);
     const removed = new Set(removedIds);
     const partner = items.find(
       (t) =>
@@ -1065,6 +1343,7 @@ export function InboxTab() {
                         )
                       }
                       onResolved={handleResolved}
+                      onActionError={setAllResult}
                     />
                   </Swipeable>
                 );
@@ -1089,6 +1368,7 @@ export function InboxTab() {
                         setEditingIntentId(null);
                       }}
                       onResolved={(id) => handleResolved([id])}
+                      onActionError={setAllResult}
                     />
                   ) : (
                     <div className="card overflow-hidden">
@@ -1152,9 +1432,8 @@ export function InboxTab() {
                     <button
                       type="button"
                       aria-label={`撤回放行 ${tx.merchant || tx.id}`}
-                      disabled={unapprove.isPending}
                       onClick={() => unapprove.mutate(tx.id)}
-                      className="press-scale shrink-0 rounded-full px-3 py-1.5 text-sm text-[var(--dim)] disabled:opacity-50"
+                      className="press-scale shrink-0 rounded-full px-3 py-1.5 text-sm text-[var(--dim)]"
                       style={{ background: "var(--surface-alt)" }}
                     >
                       撤回

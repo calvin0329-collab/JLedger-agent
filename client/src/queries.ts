@@ -26,6 +26,7 @@ export function invalidateTx(queryClient: QueryClient): void {
     ["flow"],
     ["merchantSummary"],
     ["categoryDetail"],
+    ["spotlightSearch"],
     ["netWorth"],
     ["categories"],
     ["categoryProposals"],
@@ -40,6 +41,7 @@ export function invalidateTxAdded(queryClient: QueryClient): void {
     ["flow"],
     ["merchantSummary"],
     ["categoryDetail"],
+    ["spotlightSearch"],
     ["netWorth"],
   ]);
 }
@@ -55,6 +57,7 @@ export function invalidatePendingEdit(queryClient: QueryClient): void {
     ["merchantSummary"],
     ["overview"],
     ["categoryDetail"],
+    ["spotlightSearch"],
   ]);
 }
 
