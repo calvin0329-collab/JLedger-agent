@@ -1,0 +1,826 @@
+// 收件箱 (spec 02): pending transactions as receipt cards — the first one
+// expanded by default — with per-line-item subcategory editing, an
+// approve-all pass with second confirmation, and a 已放行 segment where an
+// approval can be undone. Pending rows count in no statistic anywhere.
+
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CheckCircle2, ChevronDown, ChevronRight } from "lucide-react";
+import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import type { Actions } from "../../server/src/actions";
+import { api } from "./api";
+
+const FIELDS = actionFields<typeof Actions>();
+import {
+  TAX_SUBCATEGORY,
+  findRefundPairs,
+  fmtMoney,
+  groupLineItems,
+  lineItemMeta,
+  splitLabel,
+  type RefundPair,
+} from "./lib";
+import { useTaxonomy } from "./taxonomy";
+import {
+  CategoryChipSelect,
+  CategoryIcon,
+  ErrorNote,
+  Segmented,
+  SubcategoryPicker,
+  type Tx,
+} from "./ui";
+
+function itemGroups(tx: Tx) {
+  return groupLineItems(tx.lineItems);
+}
+
+function dateLine(tx: Tx): string {
+  const [, m = "", d = ""] = tx.date.split("-");
+  const base = `${Number.parseInt(m, 10)}月${Number.parseInt(d, 10)}日`;
+  const parts = [tx.time ? `${base} ${tx.time}` : base];
+  if (tx.lineItems.length > 0) parts.push(`${tx.lineItems.length} 件`);
+  return parts.join(" · ");
+}
+
+function InboxCard({
+  tx,
+  onCollapse,
+}: {
+  tx: Tx;
+  onCollapse: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const { subsFor } = useTaxonomy();
+  const refresh = () => void queryClient.invalidateQueries();
+  const [editing, setEditing] = useState(false);
+  const [note, setNote] = useState(tx.note);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  const update = useMutation({
+    mutationFn: async (args: Parameters<typeof api.updateTransaction>[0]) =>
+      await api.updateTransaction(args),
+    onSuccess: refresh,
+    onError: (e) => setError(e instanceof Error ? e.message : "保存失败"),
+  });
+  const approve = useMutation({
+    mutationFn: async () => await api.approveTransaction({ id: tx.id }),
+    onSuccess: refresh,
+    onError: (e) => setError(e instanceof Error ? e.message : "放行失败"),
+  });
+  const reject = useMutation({
+    mutationFn: async () => await api.rejectTransaction({ id: tx.id }),
+    onSuccess: refresh,
+    onError: (e) => setError(e instanceof Error ? e.message : "删除失败"),
+  });
+
+  const groups = useMemo(() => itemGroups(tx), [tx]);
+  const itemsSum = tx.lineItems.reduce((s, i) => s + i.amountCents, 0);
+  const mismatch = tx.lineItems.length > 0 && itemsSum !== tx.amountCents;
+
+  function changeItemSubcategory(index: number, subcategory: string) {
+    const lineItems = tx.lineItems.map((item, i) =>
+      i === index ? { ...item, subcategory } : item,
+    );
+    update.mutate({ id: tx.id, lineItems });
+  }
+
+  const subOptions = [
+    ...subsFor(tx.category),
+    TAX_SUBCATEGORY,
+  ];
+
+  return (
+    <article className="card p-4" aria-label={`待核实 ${tx.merchant || tx.category}`}>
+      <button
+        type="button"
+        onClick={onCollapse}
+        aria-label={`收起 ${tx.merchant || tx.category}`}
+        className="flex w-full items-start gap-3 text-left"
+      >
+        <CategoryIcon category={tx.category} size={40} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[17px] font-semibold text-[var(--text)]">
+            {tx.merchant || tx.category}
+          </span>
+          <span className="mt-0.5 block truncate text-sm text-[var(--dim)]">
+            {dateLine(tx)}
+          </span>
+          {tx.note && (
+            <span className="mt-0.5 block truncate text-[13px] text-[var(--dim)]">
+              {tx.note}
+            </span>
+          )}
+        </span>
+        <span
+          className="tnum shrink-0 text-xl font-bold"
+          style={{
+            color: tx.type === "income" ? "var(--income)" : "var(--text)",
+          }}
+        >
+          {tx.type === "income" && tx.amountCents > 0 ? "+" : ""}
+          {fmtMoney(tx.amountCents)}
+        </span>
+      </button>
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <CategoryChipSelect
+          tx={tx}
+          ariaLabel={`大类 ${tx.merchant || tx.id}`}
+          onChange={(category) => update.mutate({ id: tx.id, category })}
+        />
+        <SubcategoryPicker
+          tx={tx}
+          onChange={(subcategory) => update.mutate({ id: tx.id, subcategory })}
+        />
+        {tx.proposedCategory && (
+          <span
+            className="inline-flex items-center rounded-full px-3 py-1.5 text-sm font-medium"
+            style={{ background: "var(--accent)", color: "var(--on-accent)" }}
+            title="放行入账时会一并新建这个大类；改分类或删除这笔则不建"
+          >
+            新大类：{tx.proposedCategory}
+            {tx.proposedSubcategory ? ` · ${tx.proposedSubcategory}` : ""}
+          </span>
+        )}
+        {!tx.proposedCategory && tx.proposedSubcategory && (
+          <span
+            className="inline-flex items-center rounded-full px-3 py-1.5 text-sm font-medium"
+            style={{ background: "var(--accent)", color: "var(--on-accent)" }}
+            title="放行入账时会一并新建这个小类；改分类或删除这笔则不建"
+          >
+            新小类：{tx.proposedSubcategory}
+          </span>
+        )}
+        {tx.suggestionConfidence === "low" && (
+          <span
+            className="inline-flex items-center rounded-full px-3 py-1.5 text-sm font-medium"
+            style={{ background: "var(--warn-soft)", color: "var(--warn-text)" }}
+          >
+            待确认
+          </span>
+        )}
+      </div>
+
+      {tx.suggestionNote && (
+        <p className="mt-2 text-[13px] leading-snug text-[var(--dim)]">
+          {tx.suggestionNote}
+          {tx.proposedCategory || tx.proposedSubcategory
+            ? "。点「放行入账」= 一并批准新分类；改分类或删除 = 不建。"
+            : ""}
+        </p>
+      )}
+
+
+      {groups.length > 0 && (
+        <div className="mt-2">
+          {groups.map((group) => (
+            <div
+              key={group.subcategory}
+              className="border-b border-[var(--border)] py-2 last:border-b-0"
+            >
+              <div className="flex items-baseline justify-between gap-3">
+                <p className="text-sm font-medium text-[var(--dim)]">
+                  {group.subcategory}
+                </p>
+                <p className="tnum text-sm text-[var(--dim)]">
+                  {fmtMoney(group.subtotal)}
+                </p>
+              </div>
+              <ul className="mt-1">
+                {group.items.map((item) => {
+                  const index = tx.lineItems.indexOf(item);
+                  const meta = lineItemMeta(item);
+                  return (
+                    <li
+                      key={index}
+                      className="flex items-center justify-between gap-3 py-1 pl-3"
+                    >
+                      <span className="min-w-0 text-[15px] text-[var(--text)]">
+                        {item.name}
+                        {meta && (
+                          <span className="ml-1 text-sm text-[var(--dim)]">
+                            {meta}
+                          </span>
+                        )}
+                      </span>
+                      {editing ? (
+                        <span className="flex shrink-0 items-center gap-2">
+                          <select
+                            aria-label={`明细小类 ${item.name}`}
+                            value={item.subcategory}
+                            onChange={(e) =>
+                              changeItemSubcategory(index, e.target.value)
+                            }
+                            className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-1.5 py-1 text-sm text-[var(--text)]"
+                          >
+                            <option value="">待细分</option>
+                            {subOptions.map((s) => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
+                            ))}
+                          </select>
+                          <span className="tnum text-[15px] text-[var(--text)]">
+                            {fmtMoney(item.amountCents)}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="tnum shrink-0 text-[15px] text-[var(--text)]">
+                          {fmtMoney(item.amountCents)}
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {editing && (
+        <input
+          aria-label={`备注 ${tx.merchant || tx.id}`}
+          value={note}
+          placeholder="备注"
+          {...FIELDS.updateTransaction.note}
+          onChange={(e) => setNote(e.target.value)}
+          onBlur={() => {
+            if (note !== tx.note) update.mutate({ id: tx.id, note });
+          }}
+          className="mt-3 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[15px] text-[var(--text)]"
+        />
+      )}
+
+      {mismatch && (
+        <p role="alert" className="mt-3 text-sm" style={{ color: "var(--danger-text)" }}>
+          明细合计 {fmtMoney(itemsSum)}，与总额 {fmtMoney(tx.amountCents)} 差{" "}
+          {fmtMoney(Math.abs(itemsSum - tx.amountCents))}，对平后才能放行。
+        </p>
+      )}
+      <ErrorNote message={error} />
+
+      <div className="mt-4 flex items-center gap-2">
+        <button
+          type="button"
+          aria-expanded={editing}
+          onClick={() => setEditing((v) => !v)}
+          className="press-scale rounded-full px-5 py-2.5 font-medium text-[var(--text)]"
+          style={{ background: "var(--surface-alt)" }}
+        >
+          改分类
+        </button>
+        <button
+          type="button"
+          disabled={mismatch || approve.isPending}
+          onClick={() => approve.mutate()}
+          className="press-scale flex-1 rounded-full bg-[var(--accent)] px-5 py-2.5 font-semibold text-[var(--on-accent)] disabled:opacity-40"
+        >
+          放行入账
+        </button>
+        {confirmingDelete ? (
+          <span className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => reject.mutate()}
+              className="rounded-full px-3 py-2 text-sm font-medium text-white"
+              style={{ background: "var(--expense)" }}
+            >
+              确认删除
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmingDelete(false)}
+              className="px-1 text-sm text-[var(--dim)]"
+            >
+              取消
+            </button>
+          </span>
+        ) : (
+          <button
+            type="button"
+            aria-label={`删除待核实 ${tx.merchant || tx.id}`}
+            onClick={() => setConfirmingDelete(true)}
+            className="px-2 py-2 text-sm text-[var(--dim)]"
+          >
+            删除
+          </button>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function CollapsedRow({
+  tx,
+  onExpand,
+}: {
+  tx: Tx;
+  onExpand: () => void;
+}) {
+  const { labelFor } = useTaxonomy();
+  // A receipt split across several subcategories shows the category
+  // alone here; the split itself is in the expanded card's groups.
+  const itemSubCount = new Set(
+    tx.lineItems.map((i) => i.subcategory).filter((s) => s !== ""),
+  ).size;
+  const detail =
+    itemSubCount >= 2 ? "" : splitLabel(tx) || "待细分";
+  const [, m = "", d = ""] = tx.date.split("-");
+  // When the entry carries a proposal or a low-confidence flag, that
+  // marker matters more than the generic 待细分 detail — show it in
+  // its place so the collapsed line never truncates it away.
+  const marker = tx.proposedCategory
+    ? `新大类：${tx.proposedCategory}`
+    : tx.proposedSubcategory
+      ? `新小类：${tx.proposedSubcategory}`
+      : tx.suggestionConfidence === "low"
+        ? "待确认"
+        : null;
+  const detailText =
+    marker && (detail === "待细分" || detail === "")
+      ? marker
+      : detail;
+  const showMarkerTail = marker !== null && detailText !== marker;
+  return (
+    <button
+      type="button"
+      onClick={onExpand}
+      aria-label={`展开待核实 ${tx.merchant || tx.category}`}
+      className="press-row flex w-full items-center gap-3 px-4 py-3 text-left"
+    >
+      <CategoryIcon category={tx.category} size={40} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[15px] font-medium text-[var(--text)]">
+          {tx.merchant || tx.category}
+        </span>
+        <span className="mt-0.5 block truncate text-[13px] text-[var(--dim)]">
+          {Number.parseInt(m, 10)}/{Number.parseInt(d, 10)} ·{" "}
+          {labelFor(tx.category)}
+          {detailText && <> · {detailText}</>}
+          {showMarkerTail && (
+            <span
+              style={{
+                color: tx.suggestionConfidence === "low" && !tx.proposedCategory && !tx.proposedSubcategory
+                  ? "var(--warn-text)"
+                  : "var(--accent)",
+              }}
+            >
+              {" "}· {marker}
+            </span>
+          )}
+        </span>
+        {tx.note && (
+          <span className="mt-0.5 block truncate text-[13px] text-[var(--dim)]">
+            {tx.note}
+          </span>
+        )}
+      </span>
+      <span className="tnum shrink-0 text-[17px] font-semibold text-[var(--text)]">
+        {fmtMoney(tx.amountCents)}
+      </span>
+    </button>
+  );
+}
+
+/** A purchase + full-refund offset pair, folded and greyed as
+ * 「已全额退款 · 净额 $0」. Expanding reveals both original pending
+ * cards, each still individually approvable/deletable. */
+function RefundPairCard({
+  pair,
+  expanded,
+  onToggle,
+}: {
+  pair: RefundPair<Tx>;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const { labelFor } = useTaxonomy();
+  const [error, setError] = useState<string | null>(null);
+  const approveBoth = useMutation({
+    mutationFn: async () => {
+      await api.approveTransaction({ id: pair.positive.id });
+      await api.approveTransaction({ id: pair.negative.id });
+    },
+    onSuccess: () => void queryClient.invalidateQueries(),
+    onError: (e) => setError(e instanceof Error ? e.message : "放行失败"),
+  });
+  const title =
+    pair.positive.note.split("·")[0]?.trim() ||
+    pair.positive.merchant ||
+    pair.positive.category;
+  const shortDate = (date: string) => {
+    const [, m = "", d = ""] = date.split("-");
+    return `${Number.parseInt(m, 10)}/${Number.parseInt(d, 10)}`;
+  };
+  return (
+    <div className="space-y-3">
+      <article
+        className="card p-4"
+        style={{ opacity: 0.72 }}
+        aria-label={`已全额退款 ${title}`}
+      >
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={expanded}
+          aria-label={`${expanded ? "收起" : "展开"}已全额退款 ${title}`}
+          className="flex w-full items-start gap-3 text-left"
+        >
+          <CategoryIcon category={pair.positive.category} size={40} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[17px] font-semibold text-[var(--dim)]">
+              {title}
+            </span>
+            <span className="mt-0.5 block truncate text-sm text-[var(--dim)]">
+              {pair.positive.merchant} · {labelFor(pair.positive.category)}
+              {pair.positive.subcategory
+                ? ` · ${pair.positive.subcategory}`
+                : ""}
+            </span>
+            <span className="tnum mt-0.5 block truncate text-[13px] text-[var(--dim)]">
+              {shortDate(pair.positive.date)} 支出{" "}
+              {fmtMoney(pair.positive.amountCents)} ·{" "}
+              {shortDate(pair.negative.date)} 退款{" "}
+              {fmtMoney(pair.negative.amountCents)}
+            </span>
+          </span>
+          <span className="shrink-0 text-right">
+            <span
+              className="inline-block rounded-full px-2.5 py-1 text-xs font-semibold"
+              style={{
+                background: "var(--surface-alt)",
+                color: "var(--dim)",
+              }}
+            >
+              已全额退款 · 净额 $0
+            </span>
+            <span aria-hidden className="mt-1 flex justify-end text-[var(--dim)]">
+              {expanded ? (
+                <ChevronDown size={16} aria-hidden />
+              ) : (
+                <ChevronRight size={16} aria-hidden />
+              )}
+            </span>
+          </span>
+        </button>
+        {expanded && (
+          <div className="mt-3 flex items-center gap-2">
+            <button
+              type="button"
+              disabled={approveBoth.isPending}
+              onClick={() => approveBoth.mutate()}
+              className="press-scale flex-1 rounded-full bg-[var(--accent)] px-5 py-2.5 font-semibold text-[var(--on-accent)] disabled:opacity-50"
+            >
+              放行两笔
+            </button>
+            <span className="text-[13px] text-[var(--dim)]">
+              退款记负支出，不记收入
+            </span>
+          </div>
+        )}
+        <ErrorNote message={error} />
+      </article>
+      {expanded && (
+        <>
+          <InboxCard tx={pair.positive} onCollapse={onToggle} />
+          <InboxCard tx={pair.negative} onCollapse={onToggle} />
+        </>
+      )}
+    </div>
+  );
+}
+
+const PROPOSAL_KIND_LABELS: Record<string, string> = {
+  new_category: "新建大类",
+  new_subcategory: "新建小类",
+  merge: "合并小类",
+  reclassify: "建议改分",
+};
+
+/** 分类整理：housekeeping proposals (new categories from recurring
+ * Uncategorized themes, near-duplicate subcategory merges, historical
+ * entries that now classify confidently). Each applies only when the
+ * user taps 批准 — nothing here ever changes the ledger by itself.
+ * Proposals attached to a pending transaction ride on that
+ * transaction's card instead and are not repeated here. */
+function TidyProposals({ pendingIds }: { pendingIds: Set<number> }) {
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const proposals = useQuery({
+    queryKey: ["categoryProposals"],
+    queryFn: () => api.listCategoryProposals({}),
+  });
+  const refresh = () => void queryClient.invalidateQueries();
+  const approve = useMutation({
+    mutationFn: async (id: number) => await api.approveCategoryProposal({ id }),
+    onSuccess: refresh,
+    onError: (e) => setError(e instanceof Error ? e.message : "批准失败"),
+  });
+  const reject = useMutation({
+    mutationFn: async (id: number) => await api.rejectCategoryProposal({ id }),
+    onSuccess: refresh,
+    onError: (e) => setError(e instanceof Error ? e.message : "拒绝失败"),
+  });
+
+  const items = (proposals.data?.proposals ?? []).filter(
+    (p) => p.txId === null || !pendingIds.has(p.txId),
+  );
+  if (proposals.isPending || items.length === 0) return null;
+
+  return (
+    <section aria-label="分类整理" className="mt-6">
+      <h2 className="px-1 text-xl font-bold text-[var(--text)]">分类整理</h2>
+      <p className="mt-1 px-1 text-[13px] text-[var(--dim)]">
+        它定期整理出来的建议，逐条批准或拒绝就行；不批准不会动你的账。
+      </p>
+      <div className="card mt-3 overflow-hidden">
+        <ul className="ios-list ios-list-plain">
+          {items.map((p) => (
+            <li key={p.id} className="press-row px-4 py-3">
+              <div className="flex items-start gap-3">
+                <span
+                  className="mt-0.5 shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold"
+                  style={{
+                    background: "var(--accent-soft)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  {PROPOSAL_KIND_LABELS[p.kind] ?? p.kind}
+                </span>
+                <p className="min-w-0 flex-1 text-sm leading-snug text-[var(--text)]">
+                  {p.reason}
+                </p>
+              </div>
+              <div className="mt-2.5 flex gap-2 pl-1">
+                <button
+                  type="button"
+                  disabled={approve.isPending || reject.isPending}
+                  onClick={() => approve.mutate(p.id)}
+                  aria-label={`批准建议：${p.reason}`}
+                  className="press-scale rounded-full bg-[var(--accent)] px-4 py-1.5 text-sm font-semibold text-[var(--on-accent)] disabled:opacity-50"
+                >
+                  批准
+                </button>
+                <button
+                  type="button"
+                  disabled={approve.isPending || reject.isPending}
+                  onClick={() => reject.mutate(p.id)}
+                  aria-label={`拒绝建议：${p.reason}`}
+                  className="press-scale rounded-full px-4 py-1.5 text-sm text-[var(--text)] disabled:opacity-50"
+                  style={{ background: "var(--surface-alt)" }}
+                >
+                  拒绝
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <ErrorNote message={error} />
+    </section>
+  );
+}
+
+export function InboxTab() {
+  const queryClient = useQueryClient();
+  const { labelFor } = useTaxonomy();
+  const [segment, setSegment] = useState<"pending" | "posted">("pending");
+  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [expandedPairKey, setExpandedPairKey] = useState<string | null>(null);
+  const [confirmingAll, setConfirmingAll] = useState(false);
+  const [allResult, setAllResult] = useState<string | null>(null);
+
+  const pending = useQuery({
+    queryKey: ["pending"],
+    queryFn: () => api.listPending({}),
+  });
+  const posted = useQuery({
+    queryKey: ["recentConfirmed"],
+    queryFn: () => api.listRecentConfirmed({ limit: 50 }),
+    enabled: segment === "posted",
+  });
+  const unapprove = useMutation({
+    mutationFn: async (id: number) => await api.unapproveTransaction({ id }),
+    onSuccess: () => void queryClient.invalidateQueries(),
+  });
+  const approveAll = useMutation({
+    mutationFn: async () => await api.approveAllTransactions({}),
+    onSuccess: (r) => {
+      void queryClient.invalidateQueries();
+      setConfirmingAll(false);
+      setAllResult(
+        r.skipped.length > 0
+          ? `已放行 ${r.approved} 笔；${r.skipped.length} 笔明细对不平被跳过：${r.skipped.map((s) => s.merchant || `#${s.id}`).join("、")}`
+          : `已放行全部 ${r.approved} 笔`,
+      );
+    },
+    onError: (e) =>
+      setAllResult(e instanceof Error ? e.message : "全部放行失败，请重试"),
+  });
+
+  const items = pending.data?.items ?? [];
+  const { pairs, pairedIds } = useMemo(
+    () => findRefundPairs(items),
+    [items],
+  );
+  const postedItems = posted.data?.items ?? [];
+  const { pairedIds: postedPairedIds } = useMemo(
+    () => findRefundPairs(postedItems),
+    [postedItems],
+  );
+  useEffect(() => {
+    if (expandedId === null && items.length > 0) {
+      const firstUnpaired = items.find((t) => !pairedIds.has(t.id));
+      setExpandedId(firstUnpaired?.id ?? null);
+    }
+  }, [items, expandedId, pairedIds]);
+
+  return (
+    <div>
+      <div className="flex items-end justify-between gap-3">
+        <h1 className="text-[34px] font-bold leading-tight text-[var(--text)]">
+          收件箱
+        </h1>
+        {items.length > 0 &&
+          (confirmingAll ? (
+            <span className="flex items-center gap-2 pb-1">
+              <span className="text-sm text-[var(--dim)]">
+                放行全部 {items.length} 笔？
+              </span>
+              <button
+                type="button"
+                disabled={approveAll.isPending}
+                onClick={() => approveAll.mutate()}
+                className="rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[var(--on-accent)] disabled:opacity-50"
+              >
+                确认放行
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmingAll(false)}
+                className="px-1 py-2 text-sm text-[var(--dim)]"
+              >
+                取消
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setAllResult(null);
+                setConfirmingAll(true);
+              }}
+              className="glass press-scale mb-1 rounded-full px-5 py-2.5 font-semibold text-[var(--text)]"
+            >
+              全部放行
+            </button>
+          ))}
+      </div>
+
+      <div className="mt-4">
+        <Segmented
+          label="收件箱分段"
+          value={segment}
+          onChange={setSegment}
+          options={[
+            { value: "pending", label: `待核实 ${items.length}` },
+            { value: "posted", label: "已放行" },
+          ]}
+        />
+      </div>
+
+      {allResult && (
+        <p role="status" className="mt-3 text-sm text-[var(--dim)]">
+          {allResult}
+        </p>
+      )}
+
+      {segment === "pending" ? (
+        <div className="mt-4 space-y-3">
+          {pending.isPending && (
+            <>
+              <div className="skeleton h-64 w-full" />
+              <div className="skeleton h-20 w-full" />
+            </>
+          )}
+          {pending.error && (
+            <p role="alert" className="text-sm" style={{ color: "var(--danger-text)" }}>
+              收件箱加载失败，下拉或切换页面重试。
+            </p>
+          )}
+          {pending.data && items.length === 0 && (
+            <div className="card flex flex-col items-center px-4 py-12 text-center">
+              <CheckCircle2 size={44} style={{ color: "var(--positive)" }} aria-hidden />
+              <p className="mt-3 text-lg font-semibold text-[var(--text)]">
+                全部核实完毕
+              </p>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                新记的账会先到这里，放行后才计入统计。
+              </p>
+            </div>
+          )}
+          {(() => {
+            const renderedPairKeys = new Set<string>();
+            return items.map((tx) => {
+              const pair = pairs.find(
+                (p) => p.positive.id === tx.id || p.negative.id === tx.id,
+              );
+              if (pair) {
+                if (renderedPairKeys.has(pair.key)) return null;
+                renderedPairKeys.add(pair.key);
+                return (
+                  <RefundPairCard
+                    key={pair.key}
+                    pair={pair}
+                    expanded={expandedPairKey === pair.key}
+                    onToggle={() =>
+                      setExpandedPairKey((cur) =>
+                        cur === pair.key ? null : pair.key,
+                      )
+                    }
+                  />
+                );
+              }
+              return tx.id === expandedId ? (
+                <InboxCard
+                  key={tx.id}
+                  tx={tx}
+                  onCollapse={() => setExpandedId(null)}
+                />
+              ) : (
+                <div key={tx.id} className="card overflow-hidden">
+                  <CollapsedRow tx={tx} onExpand={() => setExpandedId(tx.id)} />
+                </div>
+              );
+            });
+          })()}
+          <TidyProposals pendingIds={new Set(items.map((t) => t.id))} />
+        </div>
+      ) : (
+        <div className="mt-4">
+          {posted.isPending && <div className="skeleton h-40 w-full" />}
+          {posted.data && posted.data.items.length === 0 && (
+            <p className="mt-4 text-sm text-[var(--dim)]">
+              还没有已放行的记录。
+            </p>
+          )}
+          {posted.data && posted.data.items.length > 0 && (
+            <div className="card overflow-hidden">
+              <ul className="ios-list ios-list-sm">
+                {posted.data.items.map((tx) => (
+                  <li
+                    key={tx.id}
+                    className="flex items-center gap-3 px-4 py-3"
+                    style={
+                      postedPairedIds.has(tx.id) ? { opacity: 0.62 } : undefined
+                    }
+                  >
+                    <CategoryIcon category={tx.category} size={32} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] font-medium text-[var(--text)]">
+                        {tx.merchant || tx.category}
+                        {postedPairedIds.has(tx.id) && (
+                          <span className="ml-2 text-xs font-medium text-[var(--dim)]">
+                            已全额退款 · 净额 $0
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-0.5 block truncate text-[13px] text-[var(--dim)]">
+                        {tx.date.slice(5)} · {labelFor(tx.category)}
+                        {tx.subcategory ? ` · ${tx.subcategory}` : ""}
+                      </span>
+                      {tx.note && (
+                        <span className="mt-0.5 block truncate text-[13px] text-[var(--dim)]">
+                          {tx.note}
+                        </span>
+                      )}
+                    </span>
+                    <span className="tnum shrink-0 text-[15px] font-semibold text-[var(--text)]">
+                      {fmtMoney(tx.amountCents)}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`撤回放行 ${tx.merchant || tx.id}`}
+                      disabled={unapprove.isPending}
+                      onClick={() => unapprove.mutate(tx.id)}
+                      className="press-scale shrink-0 rounded-full px-3 py-1.5 text-sm text-[var(--dim)] disabled:opacity-50"
+                      style={{ background: "var(--surface-alt)" }}
+                    >
+                      撤回
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <p className="mt-2 px-1 text-[13px] text-[var(--dim)]">
+            撤回后这笔回到待核实，不再计入统计。
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}

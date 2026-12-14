@@ -1,0 +1,226 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+  --font-display:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+:root {
+  color-scheme: light dark;
+  /* iOS 26 system palette (spec §2) */
+  --bg: #f2f2f7;
+  --surface: #ffffff;
+  --surface-alt: #ececf0;
+  --text: #000000;
+  --dim: #6e6e73;
+  --tertiary: #8e8e93;
+  --border: #e5e5ea;
+  --accent: #007aff;
+  --on-accent: #ffffff;
+  --accent-soft: #e8f2ff;
+  --positive: #248a3d;
+  --expense: #d70015;
+  --danger: #ff3b30;
+  --danger-text: #d70015;
+  --income: #248a3d;
+  --warn: #ff9500;
+  --warn-soft: #fff3e0;
+  --warn-text: #c25e00;
+  --last-month: #c7c7cc;
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.65);
+  --radius: 20px;
+  --card-border: rgba(60, 60, 67, 0.08);
+  --tab-selected-bg: rgba(0, 0, 0, 0.06);
+  --tab-selected-text: #007aff;
+  --glass-highlight: rgba(255, 255, 255, 0.75);
+  --glass-shadow: rgba(0, 0, 0, 0.1);
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-alt);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000;
+    --surface: #1c1c1e;
+    --surface-alt: #2c2c2e;
+    --text: #ffffff;
+    --dim: #98989f;
+    --tertiary: #8e8e93;
+    --border: rgba(84, 84, 88, 0.45);
+    --accent: #0a84ff;
+    --on-accent: #ffffff;
+    --accent-soft: #0a2a4d;
+    --positive: #30d158;
+    --expense: #ff453a;
+    --danger: #ff453a;
+    --danger-text: #ff6961;
+    --income: #30d158;
+    --warn: #ff9f0a;
+    --warn-soft: #3a2a10;
+    --warn-text: #ffb340;
+    --last-month: #48484a;
+    --glass-bg: rgba(28, 28, 30, 0.72);
+    --card-border: rgba(255, 255, 255, 0.08);
+    --tab-selected-bg: rgba(255, 255, 255, 0.14);
+    --tab-selected-text: #ffffff;
+    --glass-highlight: rgba(255, 255, 255, 0.16);
+    --glass-shadow: rgba(0, 0, 0, 0.48);
+    --glass-border: rgba(255, 255, 255, 0.18);
+  }
+}
+
+/* Phone tap targets: at least 32px tall. */
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+  body {
+    font-family: var(--font-display);
+    -webkit-font-smoothing: antialiased;
+    /* Every amount in the ledger aligns: tabular figures app-wide. */
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Liquid Glass: blur 24 + saturate 180% (dark fill rgba(28,28,30,.72)),
+   0.5pt light border, top highlight, soft shadow. */
+.glass {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 0.5px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    0 6px 22px var(--glass-shadow);
+}
+
+/* Main card layer: #1C1C1E on the #000 canvas in dark mode, 20pt
+   corners, 0.5pt inner hairline. Card insets use --surface-alt
+   (#2C2C2E in dark mode). */
+.card {
+  background: var(--surface);
+  border: 0.5px solid var(--card-border);
+  border-radius: 20px;
+}
+
+/* iOS segmented control on the fill track. */
+.segmented {
+  display: grid;
+  gap: 2px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  padding: 2px;
+}
+.segmented > button {
+  border-radius: 999px;
+  padding: 6px 4px;
+  font-size: 15px;
+  color: var(--text);
+  min-height: 32px;
+}
+.segmented > button[aria-selected="true"] {
+  background: var(--surface);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+
+@keyframes skeleton-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.skeleton {
+  background: var(--surface-alt);
+  border-radius: 12px;
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; }
+}
+
+h1 {
+  letter-spacing: -0.02em;
+}
+
+/* iOS Inset Grouped List: divider starts at the text edge, not through
+   the icon tile. Default inset = 16px padding + 40px icon + 12px gap. */
+.ios-list {
+  --ios-inset: 68px;
+}
+.ios-list-plain {
+  --ios-inset: 16px;
+}
+.ios-list-sm {
+  --ios-inset: 60px;
+}
+.ios-list > li {
+  position: relative;
+}
+.ios-list > li + li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  inset-inline-start: var(--ios-inset);
+  inset-inline-end: 0;
+  height: 0.5px;
+  background: var(--border);
+  pointer-events: none;
+}
+
+/* Native press states */
+.press-row {
+  transition: background-color 120ms ease;
+}
+.press-row:active {
+  background-color: color-mix(in srgb, var(--surface-alt) 60%, transparent);
+}
+.press-scale {
+  transition: transform 120ms ease;
+}
+.press-scale:active {
+  transform: scale(0.97);
+}
+@media (prefers-reduced-motion: reduce) {
+  .press-row, .press-scale { transition: none; }
+  .press-scale:active { transform: none; }
+}

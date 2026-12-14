@@ -1,0 +1,9 @@
+node_modules/
+dist/
+app.db*
+audits/
+*.webp
+.env*
+.DS_Store
+*.log
+.space-build/

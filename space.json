@@ -1,0 +1,9 @@
+{
+  "description": "A personal household ledger for recording daily spending, with a monthly overview, category budgets, and a net worth and cash flow view.",
+  "entry": "client/dist/index.html",
+  "managedCronJobs": [],
+  "name": "JLedger",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "jia-ting-zhang-ben"
+}
