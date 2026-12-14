@@ -58,6 +58,14 @@ P0 的应用、测试及模拟器不依赖任何项目环境变量或密钥。�
 
 ---
 
+## Mac 接手复测 · 2026-12-14
+
+在 `ios-p0` 的 `9cd21f0` 上复测，Muse 对照基线仍为 `703d844`。Mac 为 Apple Silicon、macOS 15.7.4。系统默认 Node 22.22.0，使用临时用户级 Node 24.13.1 和 Bun 1.3.11 对齐 Windows。P0 本地运行无必需环境变量。仅在 `packages/core` 与 `apps/mobile` 安装锁定依赖。
+
+核心 120 项、移动端 10 项、脚本 3 项全部通过，共 372 次断言和 4 份快照。两个子包和脚本的类型检查、Expo 依赖检查、常量镜像检查、iOS JS 导出均通过。两版在本机运行根目录类型检查时均报相同的 `TS2688`，真实 Muse SDK 环境仍待验证。
+
+`npx expo run:ios` 完成预构建，当前开发目录指向 Command Line Tools，缺完整 Xcode、可用的 iOS Simulator 和 CocoaPods。尚未产生原生构建或截图。Muse 桌面端可用，测试副本发布授权待确认。详见 [验收记录](REVIEWS.md#p0-gate--mac-verification--2026-12-14)。
+
 ## Windows 开发阶段的原始验收记录
 
 以下是交接前的记录。分支与后续任务以本文开头为准。

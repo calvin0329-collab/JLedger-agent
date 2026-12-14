@@ -48,3 +48,20 @@ VERDICT: PASS
 |---|---|---|---|---|
 | 1 | minor | packages/core/src/ledger.ts:1 | Unused `type TxType` import can fail downstream consumers with `noUnusedLocals: true` importing `src/ledger.ts` directly. | Remove `type TxType` from the import list. |
 Categories: compat
+
+## p0-gate — Mac verification — 2026-12-14
+
+VERDICT: BLOCKED
+
+Coordinator verification on Apple Silicon, macOS 15.7.4, at `9cd21f0` against the Windows handoff and Muse baseline `703d844`.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Frozen installs | PASS | `bun install --frozen-lockfile` succeeded in `packages/core` and `apps/mobile` using temporary Node 24.13.1 and Bun 1.3.11. |
+| Unit tests and snapshots | PASS | Core 120 tests, 204 assertions, 4 snapshots. Mobile 10 tests, 71 assertions. Seed script 3 tests, 97 assertions. Totals of 133 tests, 372 assertions and 4 snapshots match Windows. |
+| Local typechecks and parity | PASS | Both package typechecks and standalone strict script typecheck exited 0. `bun x expo install --check` reported up-to-date dependencies. `bun scripts/sync-core.ts --check` confirmed the constants mirror. |
+| Protected Muse paths | PASS | The only protected-path diff from `703d844` is the planned `client/src/lib.ts` re-export. Root configuration, install/upgrade prompts, migrations and server files have no diff. |
+| iOS JS export | PASS | `npx expo export --platform ios` bundled 1,174 modules and 24 assets. Module and asset counts and 412,860 asset bytes match Windows. Mac bytecode was 2,598,347 bytes versus 2,598,332 on Windows. |
+| iOS Simulator | BLOCKED | `npx expo run:ios` completed Expo prebuild and exited 1 before native compilation. `xcode-select` points to Command Line Tools, `xcrun` cannot find `simctl`, and `pod` is unavailable. Device, runtime, default 总览 at `$0.00`, five-tab navigation, light/dark appearance, safe areas and screenshots are pending. |
+| Muse root typecheck | BLOCKED | `bun run typecheck` on this Mac exited 2 on both revisions with identical `TS2688` errors for `bun-types`, `react` and `react-dom`. Typecheck with the genuine Muse SDK is pending. |
+| Muse disposable copy | BLOCKED | Muse desktop app is available. Approval to publish to a disposable Space is pending. Build-package resolution, all five pages, monthly totals and migration behavior remain unverified. |
