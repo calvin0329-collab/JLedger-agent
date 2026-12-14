@@ -1,0 +1,82 @@
+# JLedger 从 Windows 交接到 Mac
+
+交接日期为 2026-12-14。使用 `origin/ios-p0`，基线为 `703d844`。P0 的代码和交叉审查已完成，**还差 iOS 模拟器和 Muse 测试副本两项验收**。先完成这两项，再开 P1 或 P3。不要操作正式账本、合并或发布。
+
+## Mac 上先做什么
+
+第一步是在 Mac 上检出 `ios-p0`，核对当前分支和提交号。新目录使用以下命令。已有本地仓库时，先确认工作区干净，再用 `git fetch origin ios-p0` 和 `git switch ios-p0` 切换，并核对本地与远端提交号一致。
+
+```sh
+git clone --branch ios-p0 https://github.com/calvin0329-collab/JLedger-agent.git
+cd JLedger-agent
+git status -sb
+git rev-parse HEAD origin/ios-p0
+```
+
+先读 [根目录规则](../AGENTS.md)、[移动端规则](../apps/mobile/AGENTS.md) 和 [任务表](TASKS.md)。准备 Xcode、iOS Simulator 运行时、CocoaPods、Node.js 和 Bun。Windows 验证使用 Node.js 24.13.1 和 Bun 1.3.11。**只在两个子包安装依赖**。仓库根目录依赖 Muse 环境专有的 `@hatch/space-sdk`，不要在 Mac 根目录安装或改成 workspaces。
+
+在仓库根目录运行以下命令。每一步成功后再继续。
+
+```sh
+(cd packages/core && bun install --frozen-lockfile && bun run typecheck && bun test)
+(cd apps/mobile && bun install --frozen-lockfile && bun run typecheck && bun test && bun x expo install --check)
+bun scripts/sync-core.ts --check
+bun test scripts/seed-fake.test.ts
+(cd apps/mobile && bun x expo run:ios)
+```
+
+## 两项待验收
+
+1. **Mac 模拟器**。用 Expo development build 启动，检查默认进入总览并显示 `$0.00`。逐一打开总览、收件箱、流水、预算、净值，检查切换、浅色与深色模式和安全区域。Windows 仅已导出 iOS JS 包，尚未验证原生构建和运行。当前应用标识仅供本地开发。
+2. **Muse 测试副本**。在具备真实 SDK 的 Muse 构建环境先跑根目录 `bun run typecheck`。获得测试副本发布授权后再按 [安装说明](../docs/install-prompt.txt) 建空白副本，使用同一组虚构数据，比较基线和本分支的五个页面、月度合计及是否需要迁移。确认 Muse 能打包客户端对共享代码的引用。切勿向正式账本导入假数据。
+
+把设备、版本、命令结果及差异追加到本文件，更新 [任务表](TASKS.md) 的 `p0-gate`。两项都通过后再关闭该任务。
+
+## 本轮完成情况
+
+- `packages/core` 抽出了分类、金额、月份、明细和退款规则。客户端通过 `client/src/lib.ts` 保留原接口。服务端受 TypeScript 目录限制，沿用 `server/src/constants.ts` 镜像，CI 检查内容一致。退款函数与受保护的 `server/src/actions.ts` 做源码和行为核验。
+- `apps/mobile` 已有五个中文空页面、独立依赖和锁文件，首页调用核心金额格式化函数。三个月的虚构数据由 `scripts/seed-fake.ts` 生成，只输出 JSON。
+- 交接复测通过 133 项，含核心 120、移动端 10、脚本 3，共 4 份快照。两个包和脚本的类型检查、Expo 依赖检查、镜像检查均通过。与基线比较，Muse 受保护文件中仅改了计划允许的 `client/src/lib.ts` 重导出。服务端、迁移、根配置和安装升级说明均未改动。
+- **根目录类型检查未通过**。与基线相同，Windows 缺少 `bun-types`、`react`、`react-dom` 的类型定义，报 `TS2688`，且本机没有 Muse SDK。单独按严格配置检查受影响的 TypeScript 文件已通过。
+
+## 环境变量与模型分工
+
+P0 的应用、测试及模拟器不依赖任何项目环境变量或密钥。无需从 Windows 拷贝 `.env`、API key、证书或令牌。调度工具按本机安装方式可能使用 `XMODEL_HOME`、`PATH` 和可选的 `AGY_EXE`。Mac 上单独登录开发工具。不要复制 CLI 登录缓存。后续服务端密钥在相应阶段配置。
+
+下一位调度者使用 `xmodel-workflow` 技能。在已安装 xflow 的 Mac 上从仓库根目录运行 `xflow doctor`、`xflow models list`、`xflow status`，确认 Astra 使用 6.3，任务表已存在，无需重新初始化。原始调用日志和用量记录仅留本机。
+
+| 角色 | 工作 |
+| --- | --- |
+| 当前 Codex 会话 | 调度、集成、核对证据和验收 |
+| Codex Sol | 核心逻辑、测试、脚本和后端 |
+| Antigravity Neon | 移动端界面，另以只读模式审查 Sol 的代码 |
+| Codex Astra 6.3 | 只读审查 Neon 的代码 |
+
+按用户最后要求停用 Claude 和 Carbon。不要调用映射到 Carbon 的默认 Gemini reviewer，改用 `gemini:neon --read-only`。xflow 当前禁用 Hydrogen。历史记录中保留了调整前的审查结果。
+
+完整资料见 [开发计划](../docs/ios-plan.md)、[决策记录](DECISIONS.md) 和 [审查记录](REVIEWS.md)。
+
+---
+
+## Windows 开发阶段的原始验收记录
+
+以下是交接前的记录。分支与后续任务以本文开头为准。
+
+## p0-parity — Sol medium, attempt 1, 2026-12-14
+Coordinator transcribed the executor report (the sandbox restricts .agents writes). Added packages/core/tests/muse-contract.test.ts. Sol reported 63 pass, 0 fail, 100 assertions on the original code. Negative control on isolated copy: replacing expected -0 with 0 yielded 62 pass and 1 failure. Coordinator independently ran bun test packages/core/tests (63 pass, 0 fail, 100 assertions) and confirmed zero diff on protected Muse sources. No runtime access. The hash guards source changes only. Refund behavior tests belong to p0-core.
+## p0-parity-fix1 — Sol medium, 2026-12-14
+Expanded muse-contract.test.ts plus __snapshots__/muse-contract.test.ts.snap before extraction. Original modules passed 101 Bun tests, 174 assertions, 4 snapshots. Coordinator reproduced these and strict standalone TypeScript 5.6.3 with @types/bun 1.4.2 (exit 0). Sol reported all seven mutation probes failed as expected. Neon high read-only re-review passed.
+
+## p0-seed — Sol medium, 2026-12-14
+scripts/seed-fake.ts and seed-fake.test.ts. Sol first saw a missing module, then 3 pass and 97 assertions. Coordinator reproduced the tests, checked all 9 category pairs against Muse, and strict tsc exit 0. JSON only, fixture IDs are synthetic strings and are not SQLite primary keys. Confirmed monthly expenses in cents are 12345, 5705 and 5678. Neon passed.
+
+## p0-app — Neon medium, 2026-12-14
+Isolated app, routes, src, tests and Bun lock in apps/mobile. Executor reported 8 pass and 2 failures on tab-order mutation. Coordinator reproduced 10 pass, 71 assertions, tsc exit 0 on placeholder bridge to original fmtMoney. Clean frozen install and expo install --check passed. Astra passed with one minor suggestion. Coordinator tightened the nodeModulesPaths assertion. Real-core integration and platform checks tracked separately.
+## p0-core — Sol medium, 2026-12-14
+- Core package and lock, constants, ledger, refund, index, tests, client/src/lib.ts re-exports, scripts/sync-core.ts. Sol reported the new tests failed on absent source, then passed. The private helper matches actions.ts except for export and line endings. No server edits. SHA-256 for both constants files is 3A1CC3812F82AB0BA0E215D48936D42B3A15E9BC2165690EE57807EB5DEFE644. The original client code from ACCOUNT_KIND_LABELS through EOF matches ledger.ts after LF normalization.
+- Neon high review passed. Coordinator reproduced TS6133 using --noUnusedLocals, removed the unused TxType import and enabled noUnusedLocals and noUnusedParameters. Standalone original-client typecheck with strict Muse flags passed. Coordinator added .github/workflows/core-parity.yml for the mirror fallback. YAML parsed and commands passed locally. No remote workflow run.
+
+## P0 integration — coordinator, 2026-12-14
+- bun scripts/sync-core.ts --check passed. From packages/core, frozen install, bun run typecheck and bun test passed (120 tests, 4 snapshots, 204 assertions). From apps/mobile, frozen install, bun x expo install --check, bun run typecheck and bun test passed (10 tests, 71 assertions). The isolated executor had one debug resolution error, absent in coordinator checks with installed dependencies. From root bun test scripts/seed-fake.test.ts passed (3 tests, 97 assertions). Total 133 tests, 372 assertions.
+- bun x expo export --platform ios to scratch passed with the real core. Switched to direct Ionicons imports after measuring unnecessary fonts. Final export contains 1174 modules and 24 assets, 2598332 bytes of bytecode and 412860 bytes of assets. The provisional iOS bundle identifier com.jledger.app is local only, unregistered.
+- Root bun run typecheck exit 2, baseline and integrated TS2688 identical. Muse SDK absent. No Xcode on this Windows machine. See TASKS.md for the remaining gate. Local branch only, no commit, PR, push or deployment. Protected paths unchanged and original Muse AGENTS.md prefix preserved. git diff --check passed. xflow logs and usage ignored.

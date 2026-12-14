@@ -1,0 +1,18 @@
+{
+  "expo": {
+    "name": "JLedger",
+    "slug": "jledger",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "jledger",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.jledger.app"
+    },
+    "plugins": ["expo-router"],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
