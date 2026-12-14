@@ -189,7 +189,6 @@ export function classifyLineItem(nameInput: string, category: string): string {
 const SUBCATEGORY_KEYWORD_RULES: Record<string, [readonly string[], string][]> = {
   Dining: [
     // The school lunch provider is the kids' school lunch program (user-confirmed);
-    // stem covers the provider-name spellings.
     // It stays Dining · 孩子午餐 under the Neon scheme — never moved to
     // Kids & Education.
     [["lunch program", "学校午餐", "孩子午餐"], "孩子午餐"],
@@ -406,7 +405,7 @@ const COURSE_CONTEXT_KEYWORDS = [
 /**
  * Content-first rules from the Neon scheme. A multi-purpose merchant
  * such as a membership club must never be classified by merchant alone:
- * children's lessons, club dues, bank penalties, each land in a different category, while the
+ * children's lessons, club dues, bank penalties each land in a different category, while the
  * merchant dimension still totals the club.
  * These rules therefore outrank a learned blanket merchant rule in
  * the smart suggestion engine. The school lunch provider is the explicit
@@ -719,10 +718,6 @@ const CATEGORY_KEYWORD_RULES: [readonly string[], string][] = [
   [
     ["儿童服饰", "儿童服装", "孩子衣服", "amazon", "ikea", "宜家", "walmart", "best buy", "apple store", "服装", "衣物", "购物", "shopping"],
     "Shopping",
-  ],
-  [
-    [],
-    "Dining",
   ],
 ];
 
