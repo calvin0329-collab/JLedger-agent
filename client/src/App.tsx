@@ -22,6 +22,7 @@ import { FlowTab, type FlowPreset } from "./Flow";
 import { BudgetTab } from "./Budget";
 import { NetWorthTab } from "./NetWorth";
 import { TxForm } from "./TxForm";
+import { BottomSheet } from "./ui";
 import { currentMonth } from "./lib";
 
 setFailureNoticeText(() => "操作没成功，请检查网络后重试。");
@@ -35,6 +36,34 @@ const TABS: { id: Tab; label: string; Icon: typeof Activity }[] = [
   { id: "budget", label: "预算", Icon: Target },
   { id: "networth", label: "净值", Icon: Wallet },
 ];
+
+type SubPage =
+  | { kind: "drill"; category: string }
+  | { kind: "manage" }
+  | null;
+
+/** Secondary pages live in the URL hash so iOS edge-swipe and the
+ * Android back button return to the previous level instead of
+ * leaving the ledger. Tab taps still reset to the tab's root page. */
+function subPageFromHash(): SubPage {
+  const hash = window.location.hash;
+  if (hash === "#/categories") return { kind: "manage" };
+  const match = hash.match(/^#\/category\/(.+)$/);
+  if (match?.[1]) {
+    try {
+      return { kind: "drill", category: decodeURIComponent(match[1]) };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function hashForSubPage(page: SubPage): string {
+  if (!page) return "";
+  if (page.kind === "manage") return "#/categories";
+  return `#/category/${encodeURIComponent(page.category)}`;
+}
 
 export function App() {
   return (
@@ -68,10 +97,69 @@ function AppShell() {
   });
   const pendingCount = pending.data?.items.length ?? 0;
 
+  function applySubPage(page: SubPage) {
+    if (page?.kind === "drill") {
+      setTab("overview");
+      setDrillCategory(page.category);
+      setManageOpen(false);
+    } else if (page?.kind === "manage") {
+      setTab("budget");
+      setManageOpen(true);
+      setDrillCategory(null);
+    } else {
+      setDrillCategory(null);
+      setManageOpen(false);
+    }
+  }
+
+  function openSubPage(page: Exclude<SubPage, null>) {
+    window.history.pushState(
+      { ledgerSubPage: true },
+      "",
+      hashForSubPage(page),
+    );
+    applySubPage(page);
+    requestAnimationFrame(() => window.scrollTo(0, 0));
+  }
+
+  function closeSubPage() {
+    // Entries we pushed carry our marker; back then lands on the
+    // previous level. A deep-linked subpage has no marker — closing
+    // it just clears the hash in place instead of leaving the app.
+    if ((window.history.state as { ledgerSubPage?: boolean } | null)?.ledgerSubPage) {
+      window.history.back();
+    } else {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      applySubPage(null);
+    }
+  }
+
+  // Browser back / iOS edge-swipe drive the subpage from the hash;
+  // the initial hash (deep link) is applied on first mount.
+  useEffect(() => {
+    applySubPage(subPageFromHash());
+    const onPopState = () => {
+      applySubPage(subPageFromHash());
+      requestAnimationFrame(() => window.scrollTo(0, 0));
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function goTab(next: Tab) {
     // A plain tab tap must clear any earlier search intent, or the
     // remounted flow page would reopen the search field on its own.
     setSearchNonce(0);
+    // Leaving a subpage via the tab bar pushes a root entry, so the
+    // browser back button still returns to that subpage.
+    if (drillCategory !== null || manageOpen) {
+      window.history.pushState(
+        { ledgerSubPage: true },
+        "",
+        window.location.pathname + window.location.search,
+      );
+    }
     setTab(next);
     setManageOpen(false);
     setDrillCategory(null);
@@ -79,16 +167,6 @@ function AppShell() {
     setTabNonce((n) => n + 1);
     requestAnimationFrame(() => window.scrollTo(0, 0));
   }
-
-  // Esc closes the add-transaction sheet.
-  useEffect(() => {
-    if (!formOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setFormOpen(false);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [formOpen]);
 
   function openFlowDay(date: string) {
     setFlowPreset({ date, category: "", subcategory: "", query: "" });
@@ -101,7 +179,7 @@ function AppShell() {
 
       <main className="mx-auto w-full max-w-xl px-4 pb-[calc(10.5rem+env(safe-area-inset-bottom))] pt-4">
         {manageOpen ? (
-          <CategoryManager onBack={() => setManageOpen(false)} />
+          <CategoryManager onBack={closeSubPage} />
         ) : (
           <>
         {tab === "overview" &&
@@ -110,7 +188,7 @@ function AppShell() {
               key={`${month}-${drillCategory}`}
               month={month}
               category={drillCategory}
-              onBack={() => setDrillCategory(null)}
+              onBack={closeSubPage}
             />
           ) : (
             <OverviewTab
@@ -118,7 +196,7 @@ function AppShell() {
               month={month}
               onMonthChange={setMonth}
               onAdd={() => setFormOpen(true)}
-              onOpenCategory={setDrillCategory}
+              onOpenCategory={(category) => openSubPage({ kind: "drill", category })}
               onOpenInbox={() => goTab("inbox")}
               onOpenBudget={() => goTab("budget")}
               onOpenFlowDay={openFlowDay}
@@ -141,7 +219,7 @@ function AppShell() {
             key={`${month}-${tabNonce}`}
             month={month}
             onMonthChange={setMonth}
-            onManage={() => setManageOpen(true)}
+            onManage={() => openSubPage({ kind: "manage" })}
           />
         )}
         {tab === "networth" && <NetWorthTab key={tabNonce} />}
@@ -164,7 +242,7 @@ function AppShell() {
         aria-label="主导航"
         className="fixed inset-x-0 bottom-0 z-20 pb-[max(1.375rem,env(safe-area-inset-bottom))]"
       >
-        <div className="mx-auto flex w-full max-w-xl items-end justify-center gap-2 px-4">
+        <div className="mx-auto flex w-full max-w-xl items-end justify-center gap-1.5 px-3 sm:gap-2 sm:px-4">
           <div
             role="tablist"
             aria-label="账本页面"
@@ -180,7 +258,7 @@ function AppShell() {
                   aria-selected={selected}
                   aria-label={id === "inbox" && pendingCount > 0 ? `收件箱，${pendingCount} 笔待核实` : label}
                   onClick={() => goTab(id)}
-                  className="press-scale relative flex min-w-[52px] flex-col items-center rounded-full px-2.5 py-1.5"
+                  className="press-scale relative flex min-w-[46px] flex-col items-center rounded-full px-1.5 py-1.5 sm:min-w-[52px] sm:px-2.5"
                   style={{
                     color: selected
                       ? "var(--tab-selected-text)"
@@ -227,33 +305,19 @@ function AppShell() {
               if (tab !== "flow") goTab("flow");
               setSearchNonce((n) => n + 1);
             }}
-            className="glass press-scale flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-[var(--text)]"
+            className="glass press-scale flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-[var(--text)] sm:h-14 sm:w-14"
           >
             <Search size={24} aria-hidden />
           </button>
         </div>
       </nav>
 
-      {/* add-transaction sheet */}
+      {/* add-transaction sheet: a real modal dialog (Esc / overlay /
+          drag-down close, background scroll locked) */}
       {formOpen && (
-        <div
-          className="fixed inset-0 z-30 bg-black/40 backdrop-blur-[2px]"
-          onClick={() => setFormOpen(false)}
-        >
-          <div className="absolute inset-x-0 bottom-0 mx-auto w-full max-w-xl px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-            <div
-              className="max-h-[82vh] overflow-y-auto bg-[var(--surface)] shadow-2xl"
-              style={{ borderRadius: 28 }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div
-                aria-hidden
-                className="mx-auto mt-2.5 h-1 w-9 rounded-full bg-[var(--dim)]/40"
-              />
-              <TxForm accounts={accounts} onDone={() => setFormOpen(false)} />
-            </div>
-          </div>
-        </div>
+        <BottomSheet label="记一笔" onClose={() => setFormOpen(false)}>
+          <TxForm accounts={accounts} onDone={() => setFormOpen(false)} />
+        </BottomSheet>
       )}
     </div>
   );

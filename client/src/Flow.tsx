@@ -23,6 +23,7 @@ import {
   splitLabel,
 } from "./lib";
 import { useTaxonomy } from "./taxonomy";
+import { invalidateTx } from "./queries";
 import {
   CategoryChipSelect,
   CategoryIcon,
@@ -56,7 +57,7 @@ function FlowRow({
 }) {
   const queryClient = useQueryClient();
   const { labelFor } = useTaxonomy();
-  const refresh = () => void queryClient.invalidateQueries();
+  const refresh = () => invalidateTx(queryClient);
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState(tx.note);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -90,14 +91,14 @@ function FlowRow({
       <button
         type="button"
         aria-expanded={open}
-        aria-label={`${open ? "收起" : "展开"}流水 ${tx.merchant || tx.category}`}
+        aria-label={`${open ? "收起" : "展开"}流水 ${tx.merchant || labelFor(tx.category)}`}
         onClick={() => setOpen((v) => !v)}
         className="press-row flex w-full items-center gap-3 px-4 py-3 text-left"
       >
         <CategoryIcon category={tx.category} size={40} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[15px] font-medium text-[var(--text)]">
-            {tx.merchant || tx.category}
+            {tx.merchant || labelFor(tx.category)}
             {refundPair && (
               <span className="ml-2 text-xs font-medium text-[var(--dim)]">
                 已全额退款 · 净额 $0

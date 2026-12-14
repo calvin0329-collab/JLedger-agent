@@ -20,6 +20,7 @@ ACCOUNT_KINDS,
 ALL_CATEGORIES,
 CATEGORY_SEED,
 DOMAIN_SIGNALS,
+LEGACY_CATEGORY_DISPLAY_NAMES,
 NEW_CATEGORY_AMOUNT_THRESHOLD_CENTS,
 NEW_CATEGORY_COLORS,
 NEW_CATEGORY_MIN_OCCURRENCES,
@@ -37,6 +38,37 @@ type AccountKind,
 type DomainSignal,
 type TxType
 } from "./constants";
+
+// ---------- precise query invalidation ----------
+//
+// Mutations name exactly the client query keys they affect instead of
+// invalidating the whole query client. Keys are prefixes: ["overview"]
+// covers ["overview", month], ["flow"] every flow filter combination.
+const TX_QUERY_KEYS = [
+  ["pending"],
+  ["recentConfirmed"],
+  ["overview"],
+  ["flow"],
+  ["merchantSummary"],
+  ["categoryDetail"],
+  ["netWorth"],
+  ["categories"],
+  ["categoryProposals"],
+] as const;
+const BUDGET_QUERY_KEYS = [["overview"]] as const;
+const ACCOUNT_QUERY_KEYS = [["netWorth"], ["flow"]] as const;
+const TAXONOMY_QUERY_KEYS = [
+  ["categories"],
+  ["pending"],
+  ["recentConfirmed"],
+  ["overview"],
+  ["flow"],
+  ["merchantSummary"],
+  ["categoryDetail"],
+  ["categoryProposals"],
+] as const;
+const RULE_QUERY_KEYS = [["myRules"]] as const;
+const PROPOSAL_QUERY_KEYS = [["categoryProposals"]] as const;
 
 // ---------- shared shapes ----------
 
@@ -274,7 +306,7 @@ async function ensureNeonTaxonomy(ctx: Ctx): Promise<void> {
     }
     await db.insert(schema.categories).values({
       name: "Kids & Education",
-      displayName: "Kids & Education",
+      displayName: "育儿教育",
       icon: "graduation",
       color: "#5E5CE6",
       sort: targetSort,
@@ -337,6 +369,31 @@ async function ensureNeonTaxonomy(ctx: Ctx): Promise<void> {
   await setSetting(ctx, NEON_TAXONOMY_SETTING, "1");
 }
 
+const ZH_DISPLAY_NAMES_SETTING = "zh_display_names_v1";
+
+/** One-time display-name upgrade: base categories still carrying a
+ * legacy bilingual seed name ("买菜 Groceries", "Kids & Education", …)
+ * move to the pure-Chinese display name. Only exact legacy seed values
+ * are touched — a display name the user chose is never overwritten —
+ * and canonical keys / transactions do not change. The English key
+ * stays searchable as an alias in listFlow / listTransactions. */
+async function ensureZhDisplayNames(ctx: Ctx): Promise<void> {
+  if ((await getSetting(ctx, ZH_DISPLAY_NAMES_SETTING)) === "1") return;
+  const db = ctx.db<typeof schema>();
+  const cats = await db.select().from(schema.categories);
+  for (const c of cats) {
+    const legacy = LEGACY_CATEGORY_DISPLAY_NAMES[c.name];
+    const seed = CATEGORY_SEED[c.name];
+    if (!legacy || !seed) continue;
+    if (!legacy.includes(c.displayName)) continue;
+    await db
+      .update(schema.categories)
+      .set({ displayName: seed.displayName })
+      .where(eq(schema.categories.id, c.id));
+  }
+  await setSetting(ctx, ZH_DISPLAY_NAMES_SETTING, "1");
+}
+
 /** Seeds the 15 base categories + their subcategories from constants.ts
  * the first time the taxonomy is read, and upgrades older databases to
  * the Neon taxonomy. Existing transactions keep their category
@@ -348,6 +405,7 @@ async function ensureTaxonomySeeded(ctx: Ctx): Promise<void> {
     .from(schema.categories);
   if ((existing[0]?.n ?? 0) > 0) {
     await ensureNeonTaxonomy(ctx);
+    await ensureZhDisplayNames(ctx);
     return;
   }
   let sort = 0;
@@ -379,6 +437,7 @@ async function ensureTaxonomySeeded(ctx: Ctx): Promise<void> {
     }
   }
   await setSetting(ctx, NEON_TAXONOMY_SETTING, "1");
+  await setSetting(ctx, ZH_DISPLAY_NAMES_SETTING, "1");
 }
 
 async function loadTaxonomy(ctx: Ctx): Promise<TaxonomyData> {
@@ -516,13 +575,13 @@ async function learnRule(
 
 /**
  * Multi-purpose merchants must not be learned as a blanket merchant
- * rule: the club spans lessons, dues, dining and clothing, and
+ * rule: membership club spans lessons, dues, dining and clothing, and
  * Costco spans groceries and the food court. Their entries classify
  * by content (Neon rules / note) every time.
  */
 function shouldLearnMerchantRule(merchant: string): boolean {
   const key = normalizeKey(merchant);
-  return key !== "" && !key.includes("isClub") && !key.includes("costco");
+  return key !== "" && !key.includes("club") && !key.includes("costco");
 }
 
 function colorForName(name: string): string {
@@ -682,7 +741,7 @@ async function detectProposal(
 /**
  * The smart classification suggestion. Priority: the caller's explicit
  * category > Neon content rules (Club sub-venues, kids' education,
- * bank penalties, SchoolLunch) > my learned rules (merchant, then
+ * bank penalties, school lunch provider) > my learned rules (merchant, then
  * keyword) > my approval history for the same merchant > generic
  * keyword rules > a restrained new-category proposal > no confident
  * guess (stays Uncategorized, flagged low confidence). An explicit
@@ -914,7 +973,7 @@ function withLineItemDefaults(
  *  - a transaction WITH line items derives its row-level subcategory from
  *    them: exactly one distinct non-tax subcategory → that one; several
  *    → "" (the subdivision lives in the items; the UI labels this state
- *    按明细细分, not 未细分); none classifiable → "";
+ *    category alone, not 未细分); none classifiable → "";
  *  - a transaction WITHOUT line items and without a subcategory picks up
  *    the merchant/note keyword suggestion.
  * A non-empty row subcategory on an item-less transaction is an explicit
@@ -1372,113 +1431,7 @@ async function generateTidyProposals(
   }
 }
 
-// ---------- Neon Club reclassification (one-time, idempotent) ----------
-
-type ClubReclassSpec = {
-  id: number;
-  date: string;
-  amountCents: number;
-  category: string;
-  subcategory: string;
-  note: string;
-  lineItems: LineItem[];
-};
-
-const CLUB_RECLASS_SPECS: ClubReclassSpec[] = []; // one-time personal data migration removed for the public export
-
-/**
- * One-time reclassification migration (specs removed in this export):
- * reclassifies pending rows by content and adds refund offset pairs.
- * Amounts, dates and line-item amounts are preserved; the merchant
- * stays the club and line-item names carry the sub-venue.
- * Idempotent and conservative: a row that is missing, already
- * confirmed, or no longer matches the expected date/amount/merchant
- * is skipped rather than overwritten.
- */
-async function applyClubReclassReclassification(ctx: Ctx): Promise<{
-  updated: number;
-  skipped: number;
-  splitCreated: boolean;
-  swimschoolCreated: number;
-  clubCorePendingCount: number;
-  clubCorePendingTotalCents: number;
-  clubPendingCount: number;
-  clubPendingTotalCents: number;
-  pendingCount: number;
-  pendingTotalCents: number;
-}> {
-  // One-time personal data migration; implementation removed in this export.
-  void ctx;
-  return {
-    updated: 0,
-    skipped: 0,
-    splitCreated: false,
-    swimschoolCreated: 0,
-    clubCorePendingCount: 0,
-    clubCorePendingTotalCents: 0,
-    clubPendingCount: 0,
-    clubPendingTotalCents: 0,
-    pendingCount: 0,
-    pendingTotalCents: 0,
-  };
-}
-
 export const Actions = {
-  seedInitialTransactions: defineAction({
-    description:
-      "One-time seed of example transactions (personal data removed in this export). No-ops if any transaction already exists.",
-    request: z.object({}),
-    response: z.object({ inserted: z.number() }),
-    async handler(ctx): Promise<{ inserted: number }> {
-      const db = ctx.db<typeof schema>();
-      const existing = await db
-        .select({ n: sql<number>`count(*)` })
-        .from(schema.transactions);
-      if ((existing[0]?.n ?? 0) > 0) return { inserted: 0 };
-      await db.insert(schema.transactions).values([
-        {
-          type: "expense",
-          amountCents: 4200,
-          category: "Dining",
-          subcategory: "正餐",
-          lineItems: "[]",
-          merchant: "Example Restaurant",
-          note: "午饭",
-          date: "2026-01-01",
-          status: "confirmed",
-          source: "chat",
-        },
-        {
-          type: "expense",
-          amountCents: 1850,
-          category: "Dining",
-          subcategory: "正餐",
-          lineItems: "[]",
-          merchant: "Example Noodle Bar",
-          note: "晚饭",
-          date: "2026-01-01",
-          status: "confirmed",
-          source: "chat",
-        },
-        {
-          type: "expense",
-          amountCents: 7630,
-          category: "Groceries",
-          subcategory: "",
-          lineItems: "[]",
-          merchant: "Example Grocery",
-          note: "Example groceries",
-          date: "2026-01-01",
-          time: "13:20",
-          status: "confirmed",
-          source: "receipt",
-        },
-      ]);
-      ctx.invalidateQueries();
-      return { inserted: 3 };
-    },
-  }),
-
   submitForReview: defineAction({
     description:
       "Pushes a chat-parsed or receipt-parsed transaction into the review inbox as a pending entry; it counts nowhere until the user approves it in the ledger. A refund offset is a negative expense in the original category/subcategory (send amountCents negative, or a positive amount with isRefund/refund=true; line items may be negative or positive magnitudes) and never counts as income. When the category is left as Uncategorized, the smart suggestion engine (Neon content rules for Club sub-venues and kids' education > learned rules > approval history > generic keywords) classifies it and records its confidence and basis on the entry; when no existing category fits it may attach a new-category/new-subcategory proposal that the user's approval then creates. Callers may also pass proposedCategory/proposedSubcategory explicitly.",
@@ -1569,7 +1522,7 @@ export const Actions = {
           reason: detail.suggestion.basis,
         });
       }
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: TX_QUERY_KEYS });
       return { id: inserted.id };
     },
   }),
@@ -1612,14 +1565,14 @@ export const Actions = {
         .returning({ id: schema.transactions.id });
       const inserted = result[0];
       if (!inserted) throw new Error("addTransaction: insert returned no rows");
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: TX_QUERY_KEYS });
       return { id: inserted.id };
     },
   }),
 
   suggestCategory: defineAction({
     description:
-      "Smart classification suggestion for a would-be transaction: returns the category/subcategory to use, the confidence (high/medium/low), the basis in words, and — when no existing category fits but the same kind of expense keeps appearing — a proposed new category or subcategory for the user to approve. Priority: an explicitly given category (never overridden) > Neon content rules (Club lessons/dues/club restaurant/Club Shop, kids' education, bank NSF fees, SchoolLunch staying Dining) > the user's learned rules > their approval history for the merchant > generic keyword rules. Null category means no confident suggestion; the entry stays Uncategorized.",
+      "Smart classification suggestion for a would-be transaction: returns the category/subcategory to use, the confidence (high/medium/low), the basis in words, and — when no existing category fits but the same kind of expense keeps appearing — a proposed new category or subcategory for the user to approve. Priority: an explicitly given category (never overridden) > Neon content rules (Club lessons/dues/club restaurant/Club Gear, kids' education, bank NSF fees, school lunch provider staying Dining) > the user's learned rules > their approval history for the merchant > generic keyword rules. Null category means no confident suggestion; the entry stays Uncategorized.",
     request: z.object({
       type: z.enum(TX_TYPES),
       merchant: z.string().max(120).default(""),
@@ -1690,127 +1643,6 @@ export const Actions = {
         out[c.name] = [...taxSubcategories(tax, c.name)];
       }
       return { subcategories: out };
-    },
-  }),
-
-  backfillTransactionDetail: defineAction({
-    description:
-      "One-time, idempotent backfill for the three-layer detail structure (personal receipt data removed in this export).",
-    request: z.object({}),
-    response: z.object({ updated: z.number(), detailed: z.number() }),
-    async handler(ctx): Promise<{ updated: number; detailed: number }> {
-      const db = ctx.db<typeof schema>();
-      const rows = await db.select().from(schema.transactions);
-      let updated = 0;
-      let detailed = 0;
-      // Example receipt detail (personal data removed in this export), transcribed from the
-      // receipt photo the user sent (item count 13, subtotal $100.51,
-      // HST $1.56, total $102.07 — sums verified).
-      const freshwayItems: LineItem[] = [
-        { name: "Example item", subcategory: "Example", amountCents: 100 },
-        { name: "Example item", subcategory: "Example", amountCents: 100 },
-        { name: "Example item", subcategory: "Example", amountCents: 100 },
-        { name: "Example item", subcategory: "Example", amountCents: 100 },
-        { name: "Example item", subcategory: "Example", amountCents: 100 },
-        { name: "Example item", subcategory: "Example", amountCents: 100 },
-        { name: "Example item", subcategory: "Example", amountCents: 100 },
-        { name: "Example item", subcategory: "Example", amountCents: 100 },
-        { name: "Example item", subcategory: "Example", amountCents: 100 },
-        { name: "Example item", subcategory: "Example", amountCents: 100 },
-        { name: "Example item", subcategory: "Example", amountCents: 100 },
-        { name: "Example item", subcategory: "Example", amountCents: 100 },
-        { name: "Example item", subcategory: "Example", amountCents: 100 },
-        { name: "HST", subcategory: TAX_SUBCATEGORY, amountCents: 156 },
-      ];
-      for (const row of rows) {
-        const hasDetail =
-          (row.subcategory ?? "") !== "" ||
-          parseLineItems(row.lineItems ?? "[]").length > 0;
-        if (hasDetail) continue;
-        const isFreshwayReceipt =
-          row.merchant.toLowerCase().includes("freshway") &&
-          row.date === "2026-01-01" &&
-          row.amountCents === 0 &&
-          row.category === "Groceries";
-        if (isFreshwayReceipt) {
-          await db
-            .update(schema.transactions)
-            .set({
-              subcategory: "",
-              lineItems: JSON.stringify(freshwayItems),
-            })
-            .where(eq(schema.transactions.id, row.id));
-          updated += 1;
-          detailed += 1;
-          continue;
-        }
-        const suggested = suggestSubcategory(
-          row.category,
-          row.merchant,
-          row.note,
-        );
-        if (suggested !== "") {
-          await db
-            .update(schema.transactions)
-            .set({ subcategory: suggested })
-            .where(eq(schema.transactions.id, row.id));
-          updated += 1;
-        }
-      }
-      if (updated > 0) ctx.invalidateQueries();
-      return { updated, detailed };
-    },
-  }),
-
-  recategorizeAlcoholTransactions: defineAction({
-    description:
-      "One-time correction requested by the user: moves expense transactions whose merchant is LCBO out of Groceries or Uncategorized into the new 酒水 category, in place (rows are never deleted or duplicated, pending rows stay pending). Idempotent — rows already in 酒水 or explicitly categorized otherwise are untouched, and a second run updates nothing.",
-    request: z.object({}),
-    response: z.object({ updated: z.number() }),
-    async handler(ctx): Promise<{ updated: number }> {
-      const db = ctx.db<typeof schema>();
-      const rows = await db
-        .select()
-        .from(schema.transactions)
-        .where(
-          and(
-            eq(schema.transactions.type, "expense"),
-            inArray(schema.transactions.category, [
-              "Groceries",
-              "Uncategorized",
-            ]),
-            like(schema.transactions.merchant, "%LCBO%"),
-          ),
-        );
-      for (const row of rows) {
-        await db
-          .update(schema.transactions)
-          .set({ category: "酒水" })
-          .where(eq(schema.transactions.id, row.id));
-      }
-      if (rows.length > 0) ctx.invalidateQueries();
-      return { updated: rows.length };
-    },
-  }),
-
-  applyClubReclassReclassification: defineAction({
-    description:
-      "One-time, idempotent reclassification correction (personal data removed in this export).",
-    request: z.object({}),
-    response: z.object({
-      updated: z.number(),
-      skipped: z.number(),
-      splitCreated: z.boolean(),
-      swimschoolCreated: z.number(),
-      clubCorePendingCount: z.number(),
-      clubCorePendingTotalCents: z.number(),
-      clubPendingCount: z.number(),
-      clubPendingTotalCents: z.number(),
-      pendingCount: z.number(),
-      pendingTotalCents: z.number(),
-    }),
-    async handler(ctx) {
-      return await applyClubReclassReclassification(ctx);
     },
   }),
 
@@ -1911,7 +1743,7 @@ export const Actions = {
         row = refreshed[0] ?? row;
       }
       await approveRow(ctx, row);
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: TX_QUERY_KEYS });
       return { ok: true };
     },
   }),
@@ -1946,7 +1778,7 @@ export const Actions = {
           skipped.push({ id: row.id, merchant: row.merchant });
         }
       }
-      if (approved > 0) ctx.invalidateQueries();
+      if (approved > 0) ctx.invalidateQueries({ queryKeys: TX_QUERY_KEYS });
       return { approved, skipped };
     },
   }),
@@ -1962,7 +1794,7 @@ export const Actions = {
         .update(schema.transactions)
         .set({ status: "pending" })
         .where(eq(schema.transactions.id, args.id));
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: TX_QUERY_KEYS });
       return { ok: true };
     },
   }),
@@ -2043,7 +1875,7 @@ export const Actions = {
           .where(eq(schema.transactions.id, row.id));
         updated += 1;
       }
-      if (updated > 0) ctx.invalidateQueries();
+      if (updated > 0) ctx.invalidateQueries({ queryKeys: TX_QUERY_KEYS });
       return { scanned: rows.length, updated };
     },
   }),
@@ -2071,7 +1903,7 @@ export const Actions = {
             eq(schema.transactions.status, "pending"),
           ),
         );
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: TX_QUERY_KEYS });
       return { ok: true };
     },
   }),
@@ -2272,7 +2104,7 @@ export const Actions = {
           }
         }
       }
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: TX_QUERY_KEYS });
       return { ok: true };
     },
   }),
@@ -2286,7 +2118,7 @@ export const Actions = {
       await db
         .delete(schema.transactions)
         .where(eq(schema.transactions.id, args.id));
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: TX_QUERY_KEYS });
       return { ok: true };
     },
   }),
@@ -2341,11 +2173,29 @@ export const Actions = {
         });
       }
       const q = args.query.trim().toLowerCase();
+      // The English canonical key and the Chinese display name are
+      // both search aliases ("groceries" and "买菜" find the same rows)
+      // even though only the Chinese name is ever displayed.
+      const displayByName = q
+        ? new Map(
+            (await loadTaxonomy(ctx)).categories.map((c) => [
+              c.name,
+              c.displayName,
+            ]),
+          )
+        : new Map<string, string>();
       const filtered = q
         ? result.filter(
             (r) =>
               r.merchant.toLowerCase().includes(q) ||
               r.note.toLowerCase().includes(q) ||
+              r.category.toLowerCase().includes(q) ||
+              (displayByName.get(r.category) ?? "")
+                .toLowerCase()
+                .includes(q) ||
+              (CATEGORY_SEED[r.category]?.displayName ?? "")
+                .toLowerCase()
+                .includes(q) ||
               (r.subcategory ?? "").toLowerCase().includes(q) ||
               parseLineItems(r.lineItems ?? "[]").some((i) =>
                 i.name.toLowerCase().includes(q),
@@ -2403,11 +2253,29 @@ export const Actions = {
         });
       }
       const q = args.query.trim().toLowerCase();
+      // The English canonical key and the Chinese display name are
+      // both search aliases ("groceries" and "买菜" find the same rows)
+      // even though only the Chinese name is ever displayed.
+      const displayByName = q
+        ? new Map(
+            (await loadTaxonomy(ctx)).categories.map((c) => [
+              c.name,
+              c.displayName,
+            ]),
+          )
+        : new Map<string, string>();
       const filtered = q
         ? result.filter(
             (r) =>
               r.merchant.toLowerCase().includes(q) ||
               r.note.toLowerCase().includes(q) ||
+              r.category.toLowerCase().includes(q) ||
+              (displayByName.get(r.category) ?? "")
+                .toLowerCase()
+                .includes(q) ||
+              (CATEGORY_SEED[r.category]?.displayName ?? "")
+                .toLowerCase()
+                .includes(q) ||
               (r.subcategory ?? "").toLowerCase().includes(q) ||
               parseLineItems(r.lineItems ?? "[]").some((i) =>
                 i.name.toLowerCase().includes(q),
@@ -2571,7 +2439,7 @@ export const Actions = {
 
   getMerchantSummary: defineAction({
     description:
-      "Merchant-dimension totals for one month and its calendar year, optionally filtered by a merchant/note/line-item search string: confirmed expense (net of negative-expense refunds), confirmed income, pending expense/income, and counts per merchant. This is how a multi-category merchant such as the club totals for the month/year while its entries stay classified by content.",
+      "Merchant-dimension totals for one month and its calendar year, optionally filtered by a merchant/note/line-item search string: confirmed expense (net of negative-expense refunds), confirmed income, pending expense/income, and counts per merchant. This is how a multi-category merchant such as membership club totals for the month/year while its entries stay classified by content.",
     request: z.object({
       month: monthArg,
       query: z.string().max(120).default(""),
@@ -3010,7 +2878,7 @@ export const Actions = {
         "monthly_budget_cents",
         args.amountCents === null ? null : String(args.amountCents),
       );
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: BUDGET_QUERY_KEYS });
       return { ok: true };
     },
   }),
@@ -3042,7 +2910,7 @@ export const Actions = {
             set: { limitCents: args.limitCents },
           });
       }
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: BUDGET_QUERY_KEYS });
       return { ok: true };
     },
   }),
@@ -3152,7 +3020,7 @@ export const Actions = {
         .returning({ id: schema.accounts.id });
       const inserted = result[0];
       if (!inserted) throw new Error("addAccount: insert returned no rows");
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: ACCOUNT_QUERY_KEYS });
       return { id: inserted.id };
     },
   }),
@@ -3183,7 +3051,7 @@ export const Actions = {
         .update(schema.accounts)
         .set({ openingBalanceCents: newOpening })
         .where(eq(schema.accounts.id, args.id));
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: ACCOUNT_QUERY_KEYS });
       return { ok: true };
     },
   }),
@@ -3199,7 +3067,7 @@ export const Actions = {
         .update(schema.accounts)
         .set({ archived: 1 })
         .where(eq(schema.accounts.id, args.id));
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: ACCOUNT_QUERY_KEYS });
       return { ok: true };
     },
   }),
@@ -3350,7 +3218,7 @@ export const Actions = {
         color: args.color,
         type: args.type,
       });
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: TAXONOMY_QUERY_KEYS });
       return { ok: true, name: args.name };
     },
   }),
@@ -3372,7 +3240,7 @@ export const Actions = {
         .update(schema.categories)
         .set({ displayName: args.displayName })
         .where(eq(schema.categories.id, row.id));
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: TAXONOMY_QUERY_KEYS });
       return { ok: true };
     },
   }),
@@ -3486,7 +3354,7 @@ export const Actions = {
         .update(schema.categories)
         .set({ archived: 1 })
         .where(eq(schema.categories.id, fromRow.id));
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: TAXONOMY_QUERY_KEYS });
       return { ok: true, migrated: rows.length };
     },
   }),
@@ -3524,7 +3392,7 @@ export const Actions = {
       await db
         .delete(schema.categories)
         .where(eq(schema.categories.id, row.id));
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: TAXONOMY_QUERY_KEYS });
       return { ok: true, migrated: moved.length };
     },
   }),
@@ -3546,7 +3414,7 @@ export const Actions = {
         throw new Error(`小类「${args.name}」已经存在`);
       }
       await ensureSubcategoryExists(ctx, tax, args.category, args.name);
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: TAXONOMY_QUERY_KEYS });
       return { ok: true };
     },
   }),
@@ -3588,7 +3456,7 @@ export const Actions = {
         args.from,
         args.to,
       );
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: TAXONOMY_QUERY_KEYS });
       return { ok: true, migrated };
     },
   }),
@@ -3630,7 +3498,7 @@ export const Actions = {
             eq(schema.subcategories.name, args.from),
           ),
         );
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: TAXONOMY_QUERY_KEYS });
       return { ok: true, migrated };
     },
   }),
@@ -3666,7 +3534,7 @@ export const Actions = {
             eq(schema.subcategories.name, args.name),
           ),
         );
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: TAXONOMY_QUERY_KEYS });
       return { ok: true, migrated };
     },
   }),
@@ -3714,7 +3582,7 @@ export const Actions = {
       await db
         .delete(schema.classificationRules)
         .where(eq(schema.classificationRules.id, args.id));
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: RULE_QUERY_KEYS });
       return { ok: true };
     },
   }),
@@ -3933,7 +3801,7 @@ export const Actions = {
         .update(schema.categoryProposals)
         .set({ status: "approved" })
         .where(eq(schema.categoryProposals.id, p.id));
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: TAXONOMY_QUERY_KEYS });
       return { ok: true };
     },
   }),
@@ -3970,7 +3838,7 @@ export const Actions = {
             .where(eq(schema.transactions.id, tx.id));
         }
       }
-      ctx.invalidateQueries();
+      ctx.invalidateQueries({ queryKeys: PROPOSAL_QUERY_KEYS });
       return { ok: true };
     },
   }),

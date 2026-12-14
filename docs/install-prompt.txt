@@ -2,12 +2,12 @@
 
 先用 5 句话复述你要建什么，我回复「开始」后你再动手。
 
-iOS 26 玻璃风，iPhone 优先。底色 #F2F2F7，白卡圆角 26，系统蓝 #007AFF，金额 $1,234.56 等宽数字。底部悬浮玻璃 Tab 栏 5 页：总览、收件箱（红色角标=待核实笔数）、流水、预算、净值，右侧独立圆形搜索按钮。深色模式：底 #000、卡 #1C1C1E、深色玻璃。
+iOS 26 玻璃风，iPhone 优先。底色 #F2F2F7，白卡圆角 20，系统蓝 #007AFF，金额 $1,234.56 等宽数字。底部悬浮玻璃 Tab 栏 5 页：总览、收件箱（红色角标=待核实笔数）、流水、预算、净值，右侧独立圆形搜索按钮。深色模式：底 #000、卡 #1C1C1E、深色玻璃。
 
 
-1. 总览：分类列表每行只显示图标+大类名+总金额，大类名下面不要小字拆分行。玻璃月份胶囊选月份、＋手动记一笔；分段「支出|收入|净值」；待核实横幅（0 笔隐藏）点进收件箱；主卡片大数字 + 比上月同期多/少花 + 累计折线（本月蓝实线 vs 上月灰虚线画满整月）/每日热力图（周一开头，点某天看当天流水）切换；分类按本月金额降序，每行图标+名称+金额+预算进度条+说明（有小类的显示前 3 个小类+另 N 类），点行进分类下钻。
+1. 总览：分类列表每行只显示图标+大类名+总金额，大类名下面不要小字拆分行。玻璃月份胶囊选月份、＋手动记一笔；分段「支出|收入|净值」；待核实横幅（0 笔隐藏）点进收件箱；主卡片大数字 + 每天还能花多少（有月预算时显示，无预算引导设置不编造）+ 比上月同期多/少花 + 累计折线（本月蓝实线 vs 上月灰虚线画满整月）/每日热力图（周一开头，点某天看当天流水）切换；分类按本月金额降序，每行图标+名称+金额+预算进度条，不显示小类拆分小字，点行进分类下钻。
 2. 收件箱：分段「待核实 N|已放行」，全部放行需二次确认。第一笔默认展开大卡片：商户、时间+件数、金额、大类胶囊（可点改）、逐件明细按小类分组（每个小类做小节标题+小计，标题下面列买的东西，所有组全部展开列完每一件，不要截断成「另 N 件」，点任意一件改它的小类）；界面上不要出现「按明细细分 · N 个小类」这类后端措辞、底部「改分类」+「放行入账」。其余折叠成行，点开变大卡片。已放行可撤回待核实。空状态显示「全部核实完毕」。
-3. 分类下钻：大类本月金额、预算已用%、比上月同期%、进度条；小类按金额降序（占比%、金额、占比条），点开看逐件明细（品名、日期·商户、金额，最多 4 件+「另 N 件」进筛选流水）；页脚注明不含待核实几笔。
+3. 分类下钻：大类本月金额、预算已用%、比上月同期%、进度条；小类按金额降序（占比%、金额、占比条），点开看逐件明细（品名、日期·商户、金额，全部列完不截断）；页脚注明不含待核实几笔。
 4. 流水：搜索商户名和物品名（物品名搜逐件明细）；筛选胶囊月份/大类/小类；按天分组，组头日期+当天支出合计；每行图标、商户、副标题只显示大类（单小类显示大类·小类，混合明细只显示大类名）、金额；点开一笔按小类分组，小类做小节标题，下面列买的东西，待核实加橙色标签且不计入日合计。
 5. 预算：总预算圆环、已花/剩、每天可花=剩余÷本月剩余天数（不含今天）；分类上限按已用比例降序（超预算最前，红字「超 $X」）；编辑模式改总预算和各类上限，合计不等于总预算时提示。
 6. 净值：净值大数字=现金+投资−信用卡−负债；账户按现金/投资/信用卡/负债四组，组头合计，负数红色；历史不足两个月不要编造折线，显示积累中，从现在起记录真实快照。
@@ -16,7 +16,7 @@ iOS 26 玻璃风，iPhone 优先。底色 #F2F2F7，白卡圆角 26，系统蓝 
 1. 基础分类体系 14 大类（开局用这套，不要随意改名合并；但可以按下面第 13 条智能自动新建分类）：支出 Housing 居住、Groceries 买菜、Dining 餐饮、酒水、Transport 交通、Utilities & Subs、Shopping 购物、Health 医疗、Travel 旅行、Entertainment 娱乐、Uncategorized 其他；收入 Salary、Other Income；转账 Internal Transfer（信用卡还款、账户互转记这里，不计支出收入）。
 2. 基础小类清单（开局用这套，可按第 13 条自动新增小类）：Housing 房租/房贷、物业/地税、维修、家具家电；Groceries 肉类、蔬菜水果、主食粮油、调料干货、零食饮料、熟食、乳制品、冷冻食品、其他食材；Dining 正餐、快餐、咖啡奶茶、外卖、小吃甜点；酒水 啤酒、葡萄酒、烈酒、其他酒水；Transport 油费/充电、停车、公共交通、维修保养、罚单、保险/牌照；Utilities & Subs 水电燃气、网络/手机、订阅服务、其他账单；Shopping 衣物、家居日用、电子产品、孩子用品、运动户外、个护美容、其他购物；Health 药品、门诊/牙科、保险、健身；Travel 机票、住宿、交通、餐饮、门票活动；Entertainment 电影/演出、游戏、书影音、其他娱乐；Salary 工资、奖金；Other Income 退款、利息、其他。逐件明细专用小类「税费」只用于小票税行。
 3. 三层记录：大类→小类→逐件明细。混合小票行上小类留空、小类统计从逐件明细算，界面副标题只显示大类名，不显示未细分、不显示小类个数；单一小类才填行上小类。没有看到明细绝不编造逐件明细；拿不准的件小类留空不要猜。
-4. 未核实不计统计：所有新支出先进收件箱 pending，只有我点放行才 posted 入账。pending 不计入总览、分类、小类、预算、热力图、累计折线、上月对比、日合计，只出现在收件箱、总览横幅、流水（带标签）。
+4. 未核实不计统计：所有新支出先进收件箱 pending，只有我点放行才 confirmed 入账。pending 不计入总览、分类、小类、预算、热力图、累计折线、上月对比、日合计，只出现在收件箱、总览横幅、流水（带标签）。
 5. 不要塞示例数据：建好后所有表为空，界面图里的金额只是样式参考，一个不许写进账本。预算我没设置就显示未设置，不估算不给默认值；净值账户只用我告诉你的。
 6. 混合小票逐件拆，每件挂一个小类，税费单独一行；明细合计必须等于总额，对不上禁止放行并告诉我差多少。
 7. 金额以分（整数）存储，按 type（expense/income/transfer）统计不靠正负号；币种 CAD 两位小数，美元账户按我给的汇率折算并注明美元折算。
@@ -28,7 +28,7 @@ iOS 26 玻璃风，iPhone 优先。底色 #F2F2F7，白卡圆角 26，系统蓝 
 13. 智能自动分类 + 自动新建分类，我只需要审批：分类的活全部你干，不要让我选分类、不要逐笔问我。每一笔进来先自动分类（商户+内容+金额+历史习惯一起判断），给出一个确定的大类/小类建议进收件箱，我只需要点「放行」或「改一下」；把握低的也先给最可能的建议并标「待确认」说明原因，不要把选择题抛给我。现有小类装不下但明显是同一类东西时，自动在对应大类下新建小类（例如出现宠物用品、育儿、装修、副业成本这类反复出现的支出），配好图标颜色，在收件箱卡片上注明「新小类：X」让我放行时一并确认；现有大类都装不下、且是独立的生活领域时，自动新建大类（名称简短、配图标颜色、归到支出/收入），同样注明「新大类：X」等我确认，我改名/合并/删除后历史交易自动跟着迁移、统计重算。新建分类要克制：同类至少出现 2 次或金额明显重要才建，一次性的杂项先放 Uncategorized，不要为一笔支出建一个类；建之前先查有没有近义的已有分类，避免「宠物」「宠物用品」「猫狗」重复建。
 14. 自动学习理解我家：我每次纠正分类、改名、合并分类，都存进「我的分类规则」并当场确认记住，以后同商户/同物品/同场景自动套用；从我的放行习惯里学习常去商户、固定支出（房贷保险学费的金额和日期）、家庭成员相关支出、季节性支出（滑雪、旅行、开学），下次提前认出来。每月复盘时顺带整理分类体系：把长期没用的小类合并方案、Uncategorized 里反复出现东西的新建类方案、可能分错的历史笔数，做成一条条待审批事项放进收件箱，我只需要逐条点批准或拒绝，不要让我自己动手整理，也不要擅自改已放行的历史账。我随时问「你记住了哪些规则」「为什么这笔分到这里」，你要能说清依据。
 
-表：transactions（merchant、date、amountCents、type、status pending/posted、category、subcategory 可空、note、accountId 可空、lineItems JSON、createdAt、approvedAt）、accounts（name、group cash/investment/credit/liability、openingBalanceCents、currency、meta）、budgets（month、totalCents 可空、category caps）、net_worth_snapshots、my_category_rules、settings（含 schema_version=1）。发布 actions 供聊天侧记账调用：submitForReview（进收件箱）、approveTransaction（放行并自动细分、不覆盖我已选分类）、approveAllTransactions、unapproveTransaction、rejectTransaction、addTransaction、updateTransaction、deleteTransaction、listPending、listFlow/listTransactions（可按月/日/大类/小类/搜索过滤）、getMonthOverview、getCategoryDetail、getSubcategoryDetail、setMonthlyBudget、setCategoryBudget、getNetWorth、addAccount、calibrateAccount、deleteAccount、getTaxonomy、suggestCategory。
+表：transactions（merchant、date、amountCents、type、status pending/confirmed、category、subcategory 可空、note、accountId 可空、lineItems JSON、createdAt、approvedAt）、accounts（name、group cash/investment/credit/liability、openingBalanceCents、currency、meta）、budgets（month、totalCents 可空、category caps）、net_worth_snapshots、classification_rules、settings（含 schema_version=1）。发布 actions 供聊天侧记账调用：submitForReview（进收件箱）、approveTransaction（放行并自动细分、不覆盖我已选分类）、approveAllTransactions、unapproveTransaction、rejectTransaction、addTransaction、updateTransaction、deleteTransaction、listPending、listFlow/listTransactions（可按月/日/大类/小类/搜索过滤）、getMonthOverview、getCategoryDetail、getSubcategoryDetail、setMonthlyBudget、setCategoryBudget、getNetWorth、addAccount、calibrateAccount、deleteAccount、getTaxonomy、suggestCategory。
 
 
 - 自检并给我复刻报告：版本号 v1.0、通过几条、没通过哪几条。至少验证：新建账本全空无示例数据；记一笔 pending 后总览支出不变；混合小票放行后小类统计正确、点开按小类分组列物品、界面无后端措辞；明细对不平禁止放行；预算未设置显示未设置无进度条；Tab 顺序总览/收件箱/流水/预算/净值；全部放行需二次确认；已放行可撤回。
@@ -42,3 +42,6 @@ iOS 26 玻璃风，iPhone 优先。底色 #F2F2F7，白卡圆角 26，系统蓝 
 以后我说「记一笔」「拍小票」「查账」「复盘」，都指这个家庭账本。
 
 17. 导航与展开：点任意底部 Tab 回到该页根页面（在分类下钻里点总览直接回总览首页，不要只能点返回箭头）；物品列表全部列完，不出现「另 N 件」这种点了看不到内容的截断。
+18. 收件箱审批流：放行或拒绝一笔后自动展开下一笔；支持右滑放行（带视觉反馈防误触）；普通一笔一次点击完成，只有拿不准的才需展开细看。
+19. 手动记一笔：金额自动聚焦，商户放第一位且输入时即时显示智能分类建议胶囊，小类/明细/账户/备注收进「更多」折叠；表单注明自己记的直接入账。
+20. 导航与弹窗：分类下钻、分类管理进浏览器历史（hash 路由或 pushState），侧滑/返回键回上一级；底部弹窗是真对话框（role=dialog、锁背景滚动、可下拉/点遮罩关闭、保存按钮固定底部不被键盘挡）；主要按钮最小 44px，不禁止缩放；分类显示名统一纯中文，英文只作搜索别名。

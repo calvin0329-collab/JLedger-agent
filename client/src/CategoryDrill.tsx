@@ -129,7 +129,7 @@ export function CategoryDrill({
                     className="h-full rounded-full"
                     style={{
                       width: `${Math.max(0, Math.min(100, (data.totalCents / budget) * 100))}%`,
-                      background: budgetBarColor(data.totalCents, budget),
+                      background: budgetBarColor(data.totalCents, budget, category),
                     }}
                   />
                   {isCurrentMonth(month) && (

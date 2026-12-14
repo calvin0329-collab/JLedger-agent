@@ -11,6 +11,7 @@ import { api, type ApiResponse } from "./api";
 import {
   WEEKDAY_LABELS,
   budgetBarColor,
+  daysRemainingExcludingToday,
   isCurrentMonth,
   monthTimeProgress,
   daysElapsed,
@@ -252,7 +253,7 @@ function Heatmap({
               disabled={isFuture}
               aria-label={`${date} 支出 ${fmtMoney(cents)}`}
               onClick={() => onSelectDay(date)}
-              className="relative flex aspect-square items-center justify-center overflow-hidden rounded-lg text-xs"
+              className="relative flex aspect-square min-h-0 items-center justify-center overflow-hidden rounded-lg text-xs"
               style={
                 date === today
                   ? { boxShadow: "inset 0 0 0 2px var(--accent)" }
@@ -575,6 +576,49 @@ export function OverviewTab({
                 }
               />
             </p>
+            {metric === "expense" &&
+              (data?.monthlyBudgetCents != null ? (
+                (() => {
+                  const remaining =
+                    data.monthlyBudgetCents - data.totalExpenseCents;
+                  if (remaining < 0) {
+                    return (
+                      <p className="tnum mt-1.5 text-[15px] font-semibold" style={{ color: "var(--expense)" }}>
+                        已超月预算 {fmtMoney(-remaining)}
+                      </p>
+                    );
+                  }
+                  // Same denominator as the budget page (days left
+                  // after today; a future month counts the whole
+                  // month, the last day counts as one) so both pages
+                  // quote the same daily allowance. A past month has
+                  // no "还能花".
+                  const daysLeft = isCurrentMonth(month)
+                    ? Math.max(1, daysRemainingExcludingToday(month))
+                    : daysRemainingExcludingToday(month);
+                  if (daysLeft <= 0) return null;
+                  return (
+                    <p className="tnum mt-1.5 text-[15px] text-[var(--dim)]">
+                      每天还能花{" "}
+                      <span className="text-[17px] font-bold text-[var(--text)]">
+                        {fmtMoney(Math.floor(remaining / daysLeft))}
+                      </span>
+                      <span> · 还剩 {daysLeft} 天</span>
+                    </p>
+                  );
+                })()
+              ) : (
+                <p className="mt-1.5 text-[15px] text-[var(--dim)]">
+                  设置月预算后，这里显示每天还能花多少。
+                  <button
+                    type="button"
+                    onClick={onOpenBudget}
+                    className="ml-1 font-medium text-[var(--accent)]"
+                  >
+                    去设置
+                  </button>
+                </p>
+              ))}
             {compareCapsule ? (
               <p className="mt-2">
                 <span
@@ -676,15 +720,7 @@ export function OverviewTab({
                       ? `剩 ${fmtMoney(data.monthlyBudgetCents - data.totalExpenseCents)}`
                       : `超 ${fmtMoney(data.totalExpenseCents - data.monthlyBudgetCents)}`}
                   </span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onOpenBudget}
-                    className="text-[var(--accent)]"
-                  >
-                    月预算未设置，去设置
-                  </button>
-                ))}
+                ) : null)}
             </div>
             {metric === "expense" && composition && (
               <div className="mt-4">
@@ -825,7 +861,7 @@ export function OverviewTab({
                             className="block h-full rounded-full"
                             style={{
                               width: `${Math.max(0, Math.min(100, (row.totalCents / limit) * 100))}%`,
-                              background: budgetBarColor(row.totalCents, limit),
+                              background: budgetBarColor(row.totalCents, limit, row.category),
                             }}
                           />
                           {isCurrentMonth(month) && (

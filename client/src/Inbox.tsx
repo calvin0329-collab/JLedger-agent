@@ -3,16 +3,30 @@
 // approve-all pass with second confirmation, and a 已放行 segment where an
 // approval can be undone. Pending rows count in no statistic anywhere.
 
-import { useEffect, useMemo, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, ChevronDown, ChevronRight } from "lucide-react";
+import {
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Pencil,
+} from "lucide-react";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
-import { api } from "./api";
+import { api, type ApiResponse } from "./api";
 
 const FIELDS = actionFields<typeof Actions>();
 import {
   TAX_SUBCATEGORY,
+  categoryLabel,
   findRefundPairs,
   fmtMoney,
   groupLineItems,
@@ -21,6 +35,12 @@ import {
   type RefundPair,
 } from "./lib";
 import { useTaxonomy } from "./taxonomy";
+import {
+  invalidatePendingEdit,
+  invalidateProposals,
+  invalidateTaxonomy,
+  invalidateTx,
+} from "./queries";
 import {
   CategoryChipSelect,
   CategoryIcon,
@@ -42,17 +62,188 @@ function dateLine(tx: Tx): string {
   return parts.join(" · ");
 }
 
+/** Stored suggestion notes from before the pure-Chinese rename may
+ * still name a category in English (or carry a retired parenthetical).
+ * The stored row is never rewritten — only its display is cleaned. */
+function cleanSuggestionNote(note: string): string {
+  return note
+    .replace(/（按明细细分[^）]*）/g, "")
+    .replace(/Kids & Education/g, "育儿教育")
+    .replace(/Utilities & Subs/g, "账单与订阅")
+    .replace(/\bDining\b/g, "餐饮")
+    .replace(/\bGroceries\b/g, "买菜")
+    .replace(/\bHousing\b/g, "居住")
+    .replace(/\bTransport\b/g, "交通")
+    .replace(/\bShopping\b/g, "购物")
+    .replace(/\bHealth\b/g, "医疗")
+    .replace(/\bTravel\b/g, "旅行")
+    .replace(/\bEntertainment\b/g, "娱乐")
+    .replace(/\bUncategorized\b/g, "未分类")
+    .trim();
+}
+
+function hasMismatch(tx: Tx): boolean {
+  return (
+    tx.lineItems.length > 0 &&
+    tx.lineItems.reduce((sum, i) => sum + i.amountCents, 0) !== tx.amountCents
+  );
+}
+
+const SWIPE_THRESHOLD = 72;
+
+/** Swipe actions for an inbox row: right = 放行入账 (green, check),
+ * left = 改分类 (blue, pencil). The action layer is revealed as the
+ * row follows the finger and only fires past a clear threshold, so a
+ * casual touch or a vertical scroll never triggers it. Gestures that
+ * start on a select/input are left alone, and the click that ends a
+ * swipe is swallowed so the row does not also expand/collapse. */
+function Swipeable({
+  children,
+  onSwipeRight,
+  onSwipeLeft,
+  rightDisabled = false,
+}: {
+  children: ReactNode;
+  onSwipeRight: () => void;
+  onSwipeLeft: () => void;
+  rightDisabled?: boolean;
+}) {
+  const [dx, setDx] = useState(0);
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    pointerId: number;
+    locked: boolean;
+  } | null>(null);
+  const suppressClickUntilRef = useRef(0);
+
+  function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("select, input, textarea")) return;
+    dragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      pointerId: e.pointerId,
+      locked: false,
+    };
+  }
+  function onPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const moveX = e.clientX - drag.startX;
+    const moveY = e.clientY - drag.startY;
+    if (!drag.locked) {
+      if (Math.abs(moveX) < 10 && Math.abs(moveY) < 10) return;
+      if (Math.abs(moveY) > Math.abs(moveX)) {
+        dragRef.current = null;
+        return;
+      }
+      drag.locked = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+    const maxRight = rightDisabled ? 56 : 128;
+    setDx(Math.max(-112, Math.min(maxRight, moveX)));
+  }
+  function endDrag(e: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    if (!drag || !drag.locked) {
+      setDx(0);
+      return;
+    }
+    const moveX = e.clientX - drag.startX;
+    if (Math.abs(moveX) > 10) suppressClickUntilRef.current = Date.now() + 350;
+    setDx(0);
+    if (cancelled) return;
+    if (moveX >= SWIPE_THRESHOLD && !rightDisabled) onSwipeRight();
+    else if (moveX <= -SWIPE_THRESHOLD) onSwipeLeft();
+  }
+
+  const rightArmed = dx >= SWIPE_THRESHOLD && !rightDisabled;
+  const leftArmed = dx <= -SWIPE_THRESHOLD;
+  return (
+    <div
+      className="relative rounded-[20px]"
+      style={{ touchAction: "pan-y" }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={(e) => endDrag(e, false)}
+      onPointerCancel={(e) => endDrag(e, true)}
+      onClickCapture={(e) => {
+        if (Date.now() < suppressClickUntilRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+    >
+      <div
+        aria-hidden
+        className="absolute inset-0 flex items-center justify-between overflow-hidden rounded-[20px] px-5"
+        style={{
+          background:
+            dx > 0
+              ? rightDisabled
+                ? "var(--tertiary)"
+                : "var(--positive)"
+              : "var(--accent)",
+          opacity: dx === 0 ? 0 : 1,
+        }}
+      >
+        <span
+          className="flex items-center gap-1.5 font-semibold text-white"
+          style={{
+            opacity: dx > 0 ? Math.min(1, dx / SWIPE_THRESHOLD) : 0,
+            transform: rightArmed ? "scale(1.12)" : "scale(1)",
+            transition: "transform 120ms ease",
+          }}
+        >
+          <Check size={20} strokeWidth={3} aria-hidden />
+          {rightDisabled ? "明细对不平" : "放行入账"}
+        </span>
+        <span
+          className="flex items-center gap-1.5 font-semibold text-white"
+          style={{
+            opacity: dx < 0 ? Math.min(1, -dx / SWIPE_THRESHOLD) : 0,
+            transform: leftArmed ? "scale(1.12)" : "scale(1)",
+            transition: "transform 120ms ease",
+          }}
+        >
+          <Pencil size={18} aria-hidden />
+          改分类
+        </span>
+      </div>
+      <div
+        className="relative"
+        style={{
+          transform: dx !== 0 ? `translateX(${dx}px)` : undefined,
+          transition: dragRef.current?.locked ? "none" : "transform 180ms ease",
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
 function InboxCard({
   tx,
   onCollapse,
+  onResolved,
+  startEditing = false,
 }: {
   tx: Tx;
   onCollapse: () => void;
+  /** Called after this row leaves the inbox (approved or deleted) so
+   * the list can auto-expand the next one. */
+  onResolved?: (id: number) => void;
+  startEditing?: boolean;
 }) {
   const queryClient = useQueryClient();
-  const { subsFor } = useTaxonomy();
-  const refresh = () => void queryClient.invalidateQueries();
-  const [editing, setEditing] = useState(false);
+  const { subsFor, labelFor } = useTaxonomy();
+  const [editing, setEditing] = useState(startEditing);
+  useEffect(() => {
+    if (startEditing) setEditing(true);
+  }, [startEditing]);
   const [note, setNote] = useState(tx.note);
   const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -60,17 +251,56 @@ function InboxCard({
   const update = useMutation({
     mutationFn: async (args: Parameters<typeof api.updateTransaction>[0]) =>
       await api.updateTransaction(args),
-    onSuccess: refresh,
+    onSuccess: () => invalidatePendingEdit(queryClient),
     onError: (e) => setError(e instanceof Error ? e.message : "保存失败"),
+  });
+  // Per-line-item subcategory edits are optimistic: the regrouping
+  // shows instantly, and a failed save rolls the card back with a
+  // visible note instead of silently keeping the wrong grouping.
+  const itemSub = useMutation({
+    mutationFn: async (args: { lineItems: Tx["lineItems"] }) =>
+      await api.updateTransaction({ id: tx.id, lineItems: args.lineItems }),
+    onMutate: async (args) => {
+      await queryClient.cancelQueries({ queryKey: ["pending"] });
+      const previous =
+        queryClient.getQueryData<ApiResponse<typeof api, "listPending">>([
+          "pending",
+        ]);
+      queryClient.setQueryData<ApiResponse<typeof api, "listPending">>(
+        ["pending"],
+        (old) =>
+          old
+            ? {
+                items: old.items.map((t) =>
+                  t.id === tx.id ? { ...t, lineItems: args.lineItems } : t,
+                ),
+              }
+            : old,
+      );
+      return { previous };
+    },
+    onError: (_e, _args, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(["pending"], context.previous);
+      }
+      setError("改小类没保存，已恢复原样，请重试");
+    },
+    onSettled: () => invalidatePendingEdit(queryClient),
   });
   const approve = useMutation({
     mutationFn: async () => await api.approveTransaction({ id: tx.id }),
-    onSuccess: refresh,
+    onSuccess: () => {
+      invalidateTx(queryClient);
+      onResolved?.(tx.id);
+    },
     onError: (e) => setError(e instanceof Error ? e.message : "放行失败"),
   });
   const reject = useMutation({
     mutationFn: async () => await api.rejectTransaction({ id: tx.id }),
-    onSuccess: refresh,
+    onSuccess: () => {
+      invalidateTx(queryClient);
+      onResolved?.(tx.id);
+    },
     onError: (e) => setError(e instanceof Error ? e.message : "删除失败"),
   });
 
@@ -82,7 +312,8 @@ function InboxCard({
     const lineItems = tx.lineItems.map((item, i) =>
       i === index ? { ...item, subcategory } : item,
     );
-    update.mutate({ id: tx.id, lineItems });
+    setError(null);
+    itemSub.mutate({ lineItems });
   }
 
   const subOptions = [
@@ -101,7 +332,7 @@ function InboxCard({
         <CategoryIcon category={tx.category} size={40} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[17px] font-semibold text-[var(--text)]">
-            {tx.merchant || tx.category}
+            {tx.merchant || labelFor(tx.category)}
           </span>
           <span className="mt-0.5 block truncate text-sm text-[var(--dim)]">
             {dateLine(tx)}
@@ -139,7 +370,7 @@ function InboxCard({
             style={{ background: "var(--accent)", color: "var(--on-accent)" }}
             title="放行入账时会一并新建这个大类；改分类或删除这笔则不建"
           >
-            新大类：{tx.proposedCategory}
+            新大类：{categoryLabel(tx.proposedCategory)}
             {tx.proposedSubcategory ? ` · ${tx.proposedSubcategory}` : ""}
           </span>
         )}
@@ -164,7 +395,7 @@ function InboxCard({
 
       {tx.suggestionNote && (
         <p className="mt-2 text-[13px] leading-snug text-[var(--dim)]">
-          {tx.suggestionNote}
+          {cleanSuggestionNote(tx.suggestionNote)}
           {tx.proposedCategory || tx.proposedSubcategory
             ? "。点「放行入账」= 一并批准新分类；改分类或删除 = 不建。"
             : ""}
@@ -332,7 +563,7 @@ function CollapsedRow({
   // marker matters more than the generic 待细分 detail — show it in
   // its place so the collapsed line never truncates it away.
   const marker = tx.proposedCategory
-    ? `新大类：${tx.proposedCategory}`
+    ? `新大类：${categoryLabel(tx.proposedCategory)}`
     : tx.proposedSubcategory
       ? `新小类：${tx.proposedSubcategory}`
       : tx.suggestionConfidence === "low"
@@ -353,7 +584,7 @@ function CollapsedRow({
       <CategoryIcon category={tx.category} size={40} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[15px] font-medium text-[var(--text)]">
-          {tx.merchant || tx.category}
+          {tx.merchant || labelFor(tx.category)}
         </span>
         <span className="mt-0.5 block truncate text-[13px] text-[var(--dim)]">
           {Number.parseInt(m, 10)}/{Number.parseInt(d, 10)} ·{" "}
@@ -391,10 +622,12 @@ function RefundPairCard({
   pair,
   expanded,
   onToggle,
+  onResolved,
 }: {
   pair: RefundPair<Tx>;
   expanded: boolean;
   onToggle: () => void;
+  onResolved?: (ids: number[]) => void;
 }) {
   const queryClient = useQueryClient();
   const { labelFor } = useTaxonomy();
@@ -404,13 +637,16 @@ function RefundPairCard({
       await api.approveTransaction({ id: pair.positive.id });
       await api.approveTransaction({ id: pair.negative.id });
     },
-    onSuccess: () => void queryClient.invalidateQueries(),
+    onSuccess: () => {
+      invalidateTx(queryClient);
+      onResolved?.([pair.positive.id, pair.negative.id]);
+    },
     onError: (e) => setError(e instanceof Error ? e.message : "放行失败"),
   });
   const title =
     pair.positive.note.split("·")[0]?.trim() ||
     pair.positive.merchant ||
-    pair.positive.category;
+    labelFor(pair.positive.category);
   const shortDate = (date: string) => {
     const [, m = "", d = ""] = date.split("-");
     return `${Number.parseInt(m, 10)}/${Number.parseInt(d, 10)}`;
@@ -485,8 +721,16 @@ function RefundPairCard({
       </article>
       {expanded && (
         <>
-          <InboxCard tx={pair.positive} onCollapse={onToggle} />
-          <InboxCard tx={pair.negative} onCollapse={onToggle} />
+          <InboxCard
+            tx={pair.positive}
+            onCollapse={onToggle}
+            onResolved={(id) => onResolved?.([id])}
+          />
+          <InboxCard
+            tx={pair.negative}
+            onCollapse={onToggle}
+            onResolved={(id) => onResolved?.([id])}
+          />
         </>
       )}
     </div>
@@ -513,15 +757,14 @@ function TidyProposals({ pendingIds }: { pendingIds: Set<number> }) {
     queryKey: ["categoryProposals"],
     queryFn: () => api.listCategoryProposals({}),
   });
-  const refresh = () => void queryClient.invalidateQueries();
   const approve = useMutation({
     mutationFn: async (id: number) => await api.approveCategoryProposal({ id }),
-    onSuccess: refresh,
+    onSuccess: () => invalidateTaxonomy(queryClient),
     onError: (e) => setError(e instanceof Error ? e.message : "批准失败"),
   });
   const reject = useMutation({
     mutationFn: async (id: number) => await api.rejectCategoryProposal({ id }),
-    onSuccess: refresh,
+    onSuccess: () => invalidateProposals(queryClient),
     onError: (e) => setError(e instanceof Error ? e.message : "拒绝失败"),
   });
 
@@ -588,7 +831,12 @@ export function InboxTab() {
   const queryClient = useQueryClient();
   const { labelFor } = useTaxonomy();
   const [segment, setSegment] = useState<"pending" | "posted">("pending");
-  const [expandedId, setExpandedId] = useState<number | null>(null);
+  // undefined = not chosen yet (auto-expand the first row); null = the
+  // user collapsed everything on purpose and it stays collapsed.
+  const [expandedId, setExpandedId] = useState<number | null | undefined>(
+    undefined,
+  );
+  const [editingIntentId, setEditingIntentId] = useState<number | null>(null);
   const [expandedPairKey, setExpandedPairKey] = useState<string | null>(null);
   const [confirmingAll, setConfirmingAll] = useState(false);
   const [allResult, setAllResult] = useState<string | null>(null);
@@ -604,12 +852,28 @@ export function InboxTab() {
   });
   const unapprove = useMutation({
     mutationFn: async (id: number) => await api.unapproveTransaction({ id }),
-    onSuccess: () => void queryClient.invalidateQueries(),
+    onSuccess: () => invalidateTx(queryClient),
+    onError: (e) =>
+      setAllResult(e instanceof Error ? e.message : "撤回失败，请重试"),
+  });
+  const swipeApprove = useMutation({
+    mutationFn: async (ids: number[]) => {
+      for (const id of ids) await api.approveTransaction({ id });
+      return ids;
+    },
+    onSuccess: (ids) => {
+      invalidateTx(queryClient);
+      handleResolved(ids);
+    },
+    onError: (e) =>
+      setAllResult(e instanceof Error ? e.message : "放行失败，请重试"),
   });
   const approveAll = useMutation({
     mutationFn: async () => await api.approveAllTransactions({}),
     onSuccess: (r) => {
-      void queryClient.invalidateQueries();
+      invalidateTx(queryClient);
+      setExpandedId(null);
+      setExpandedPairKey(null);
       setConfirmingAll(false);
       setAllResult(
         r.skipped.length > 0
@@ -631,12 +895,65 @@ export function InboxTab() {
     () => findRefundPairs(postedItems),
     [postedItems],
   );
+  // First open expands the first unpaired row; if the expanded row
+  // leaves the inbox some other way, fall forward to the next one
+  // instead of leaving everything collapsed. A deliberate collapse
+  // (expandedId === null) is respected.
+  const prevPendingCountRef = useRef(0);
   useEffect(() => {
-    if (expandedId === null && items.length > 0) {
-      const firstUnpaired = items.find((t) => !pairedIds.has(t.id));
-      setExpandedId(firstUnpaired?.id ?? null);
+    if (!pending.data) return;
+    const prevCount = prevPendingCountRef.current;
+    prevPendingCountRef.current = items.length;
+    if (expandedId === undefined) {
+      setExpandedId(items.find((t) => !pairedIds.has(t.id))?.id ?? null);
+    } else if (
+      expandedId !== null &&
+      !items.some((t) => t.id === expandedId)
+    ) {
+      setExpandedId(items.find((t) => !pairedIds.has(t.id))?.id ?? null);
+    } else if (
+      expandedId === null &&
+      prevCount === 0 &&
+      items.length > 0
+    ) {
+      // The inbox was empty (nothing to expand) and rows just
+      // arrived — open the first one. A collapse made while rows
+      // were present has prevCount > 0 and stays collapsed.
+      setExpandedId(items.find((t) => !pairedIds.has(t.id))?.id ?? null);
     }
-  }, [items, expandedId, pairedIds]);
+  }, [pending.data, items, expandedId, pairedIds]);
+
+  /** After approving/deleting, expand the next row in list order (the
+   * surviving half of a refund pair first), so consecutive approvals
+   * never need a tap to open the next card. */
+  function handleResolved(removedIds: number[]) {
+    const removed = new Set(removedIds);
+    const partner = items.find(
+      (t) =>
+        !removed.has(t.id) &&
+        pairs.some(
+          (pair) =>
+            (pair.positive.id === t.id && removed.has(pair.negative.id)) ||
+            (pair.negative.id === t.id && removed.has(pair.positive.id)),
+        ),
+    );
+    let next: number | null = partner?.id ?? null;
+    if (next === null) {
+      const from = items.findIndex((t) => removed.has(t.id));
+      const candidate = (t: Tx) => !removed.has(t.id) && !pairedIds.has(t.id);
+      for (let i = from + 1; i < items.length && next === null; i++) {
+        const t = items[i];
+        if (t && candidate(t)) next = t.id;
+      }
+      for (let i = from - 1; i >= 0 && next === null; i--) {
+        const t = items[i];
+        if (t && candidate(t)) next = t.id;
+      }
+    }
+    setExpandedPairKey(null);
+    setEditingIntentId(null);
+    setExpandedId(next);
+  }
 
   return (
     <div>
@@ -732,28 +1049,59 @@ export function InboxTab() {
                 if (renderedPairKeys.has(pair.key)) return null;
                 renderedPairKeys.add(pair.key);
                 return (
-                  <RefundPairCard
+                  <Swipeable
                     key={pair.key}
-                    pair={pair}
-                    expanded={expandedPairKey === pair.key}
-                    onToggle={() =>
-                      setExpandedPairKey((cur) =>
-                        cur === pair.key ? null : pair.key,
-                      )
+                    onSwipeRight={() =>
+                      swipeApprove.mutate([pair.positive.id, pair.negative.id])
                     }
-                  />
+                    onSwipeLeft={() => setExpandedPairKey(pair.key)}
+                  >
+                    <RefundPairCard
+                      pair={pair}
+                      expanded={expandedPairKey === pair.key}
+                      onToggle={() =>
+                        setExpandedPairKey((cur) =>
+                          cur === pair.key ? null : pair.key,
+                        )
+                      }
+                      onResolved={handleResolved}
+                    />
+                  </Swipeable>
                 );
               }
-              return tx.id === expandedId ? (
-                <InboxCard
+              const swipeLeft = () => {
+                setExpandedId(tx.id);
+                setEditingIntentId(tx.id);
+              };
+              return (
+                <Swipeable
                   key={tx.id}
-                  tx={tx}
-                  onCollapse={() => setExpandedId(null)}
-                />
-              ) : (
-                <div key={tx.id} className="card overflow-hidden">
-                  <CollapsedRow tx={tx} onExpand={() => setExpandedId(tx.id)} />
-                </div>
+                  rightDisabled={hasMismatch(tx)}
+                  onSwipeRight={() => swipeApprove.mutate([tx.id])}
+                  onSwipeLeft={swipeLeft}
+                >
+                  {tx.id === expandedId ? (
+                    <InboxCard
+                      tx={tx}
+                      startEditing={editingIntentId === tx.id}
+                      onCollapse={() => {
+                        setExpandedId(null);
+                        setEditingIntentId(null);
+                      }}
+                      onResolved={(id) => handleResolved([id])}
+                    />
+                  ) : (
+                    <div className="card overflow-hidden">
+                      <CollapsedRow
+                        tx={tx}
+                        onExpand={() => {
+                          setExpandedId(tx.id);
+                          setEditingIntentId(null);
+                        }}
+                      />
+                    </div>
+                  )}
+                </Swipeable>
               );
             });
           })()}
@@ -781,7 +1129,7 @@ export function InboxTab() {
                     <CategoryIcon category={tx.category} size={32} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[15px] font-medium text-[var(--text)]">
-                        {tx.merchant || tx.category}
+                        {tx.merchant || labelFor(tx.category)}
                         {postedPairedIds.has(tx.id) && (
                           <span className="ml-2 text-xs font-medium text-[var(--dim)]">
                             已全额退款 · 净额 $0

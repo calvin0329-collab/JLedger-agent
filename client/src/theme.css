@@ -93,10 +93,12 @@
   }
 }
 
-/* Phone tap targets: at least 32px tall. */
+/* Phone tap targets: at least 44px tall (iOS HIG). Dense decorative
+ * controls (composition-bar segments, heatmap cells) opt out with
+ * min-h-0 where their size is driven by the layout itself. */
 @layer base {
   button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
-    min-height: 2rem;
+    min-height: 2.75rem;
   }
   body {
     font-family: var(--font-display);
@@ -135,9 +137,9 @@
     0 6px 22px var(--glass-shadow);
 }
 
-/* Main card layer: #1C1C1E on the #000 canvas in dark mode, 20pt
-   corners, 0.5pt inner hairline. Card insets use --surface-alt
-   (#2C2C2E in dark mode). */
+/* Main card layer: #1C1C1E on the #000 canvas in dark mode, 20px
+   corners everywhere a card/sheet/menu surface appears, 0.5pt inner
+   hairline. Card insets use --surface-alt (#2C2C2E in dark mode). */
 .card {
   background: var(--surface);
   border: 0.5px solid var(--card-border);
@@ -157,7 +159,7 @@
   padding: 6px 4px;
   font-size: 15px;
   color: var(--text);
-  min-height: 32px;
+  min-height: 44px;
 }
 .segmented > button[aria-selected="true"] {
   background: var(--surface);
@@ -171,7 +173,7 @@
 }
 .skeleton {
   background: var(--surface-alt);
-  border-radius: 12px;
+  border-radius: 20px;
   animation: skeleton-pulse 1.4s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -223,4 +225,16 @@ h1 {
 @media (prefers-reduced-motion: reduce) {
   .press-row, .press-scale { transition: none; }
   .press-scale:active { transform: none; }
+}
+
+/* Bottom-sheet entrance: rises a touch and fades in. */
+@keyframes sheet-enter {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.sheet-enter {
+  animation: sheet-enter 220ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet-enter { animation: none; }
 }

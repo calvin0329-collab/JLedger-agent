@@ -1,6 +1,6 @@
 // Client-side mirror of the base taxonomy (server enforces the same list).
 // Neon scheme: Kids & Education is its own category; 酒水 stays top-level
-// and SchoolLunch stays Dining · 孩子午餐.
+// and school lunch provider stays Dining · 孩子午餐.
 
 export const EXPENSE_CATEGORIES = [
   "Housing",
@@ -101,7 +101,7 @@ const KIDS_EDUCATION_ITEM_RULES: [readonly string[], string][] = [
   [["营地", "夏令营", "冬令营", "春令营", "day camp", "summer camp", "march break camp", "camp program"], "营地项目"],
   [["学费", "托育", "幼儿园", "tuition", "daycare", "childcare", "preschool", "nursery school"], "学费与托育"],
   [["校园餐饮", "校内餐饮", "学校餐费", "meal plan", "campus dining", "school fees", "校园杂费"], "校园餐饮与杂费"],
-  [["课外班", "兴趣班", "私教", "半私教", "补习", "swimschool", "滑冰", "合唱", "游泳", "钢琴", "舞蹈", "足球课", "篮球课", "网球课", "skating", "learn to skate", "little blades", "choir", "swim", "lesson", "tutoring", "private lesson", "semi-private"], "课外班与私教"],
+  [["课外班", "兴趣班", "私教", "半私教", "补习", "aquakids", "滑冰", "合唱", "游泳", "钢琴", "舞蹈", "足球课", "篮球课", "网球课", "skating", "learn to skate", "little blades", "choir", "swim", "lesson", "tutoring", "private lesson", "semi-private"], "课外班与私教"],
 ];
 
 const ENTERTAINMENT_ITEM_RULES: [readonly string[], string][] = [
@@ -151,19 +151,19 @@ export function classifyLineItem(nameInput: string, category: string): string {
 
 const SUBCATEGORY_KEYWORD_RULES: Record<string, [readonly string[], string][]> = {
   Dining: [
-    // SchoolLunch stays Dining · 孩子午餐 under the Neon scheme.
+    // school lunch provider stays Dining · 孩子午餐 under the Neon scheme.
     [["kidssential", "lunch program", "学校午餐", "孩子午餐"], "孩子午餐"],
     [["sweet fries", "cheese crackers", "yogurt parfait", "甜点", "蛋糕", "小吃", "bakery", "面包房", "ladurée", "laduree", "patisserie", "马卡龙", "macaron", "cracker", "parfait"], "小吃甜点"],
     [["咖啡", "奶茶", "coffee", "cafe", "café", "tim hortons", "starbucks", "茶饮", "果汁", "juice"], "咖啡奶茶"],
     [["外卖", "delivery", "uber eats", "doordash", "饭团"], "外卖"],
     [["快餐", "汉堡", "炸鸡", "burger", "mcdonald", "kfc", "hot dog", "热狗", "food court"], "快餐"],
-    [["chicken fingers", "butter pasta", "午饭", "晚饭", "午餐", "晚餐", "早餐", "正餐", "lunch", "dinner", "breakfast", "餐厅", "餐馆", "restaurant", "club restaurant"], "正餐"],
+    [["chicken fingers", "butter pasta", "午饭", "晚饭", "午餐", "晚餐", "早餐", "正餐", "lunch", "dinner", "breakfast", "餐厅", "餐馆", "restaurant", "intersections"], "正餐"],
   ],
   "Kids & Education": [
     [["营地", "夏令营", "冬令营", "春令营", "day camp", "summer camp", "march break camp", "camp program"], "营地项目"],
     [["学费", "托育", "幼儿园", "tuition", "daycare", "childcare", "preschool", "nursery school"], "学费与托育"],
     [["校园餐饮", "校内餐饮", "学校餐费", "meal plan", "campus dining", "school fees", "校园杂费"], "校园餐饮与杂费"],
-    [["课外班", "兴趣班", "私教", "半私教", "补习", "swimschool", "滑冰", "合唱", "游泳", "钢琴", "舞蹈", "足球课", "篮球课", "网球课", "skating", "learn to skate", "little blades", "choir", "swim", "lesson", "tutoring", "private lesson", "semi-private", "课程"], "课外班与私教"],
+    [["课外班", "兴趣班", "私教", "半私教", "补习", "aquakids", "滑冰", "合唱", "游泳", "钢琴", "舞蹈", "足球课", "篮球课", "网球课", "skating", "learn to skate", "little blades", "choir", "swim", "lesson", "tutoring", "private lesson", "semi-private", "课程"], "课外班与私教"],
   ],
   "酒水": [
     [["啤酒", "beer"], "啤酒"],
@@ -204,7 +204,7 @@ const SUBCATEGORY_KEYWORD_RULES: Record<string, [readonly string[], string][]> =
     [["保险", "牌照", "insurance", "licence", "license"], "保险/牌照"],
   ],
   Shopping: [
-    [["儿童服饰", "儿童服装", "孩子衣服", "孩子鞋", "儿童鞋", "club shop", "kids sweatpant", "kids sweater", "kids clothing", "children's clothing", "childrens clothing", "kids shoes", "children shoes"], "儿童服饰"],
+    [["儿童服饰", "儿童服装", "孩子衣服", "孩子鞋", "儿童鞋", "club gear", "kids sweatpant", "kids sweater", "kids clothing", "children's clothing", "childrens clothing", "kids shoes", "children shoes"], "儿童服饰"],
     [["孩子", "儿童", "宝宝", "kids", "baby"], "孩子用品"],
     [["运动", "滑雪", "户外", "decathlon", "迪卡侬", "sports"], "运动户外"],
     [["电子", "手机", "电脑", "耳机", "electronics"], "电子产品"],
@@ -281,7 +281,7 @@ const GROCERY_MERCHANT_KEYWORDS = [
   "菜市场",
 ] as const;
 
-/** Note phrases for the kids' school lunch program (SchoolLunch):
+/** Note phrases for the kids' school lunch program (school lunch provider):
  * a strong, high-confidence Dining · 孩子午餐 signal on their own. */
 const KIDS_LUNCH_NOTE_KEYWORDS = ["lunch program", "学校午餐", "孩子午餐"] as const;
 const DINING_NOTE_STRONG = ["food court", "热狗", "hot dog", "外卖", "餐饮"] as const;
@@ -325,7 +325,7 @@ const KIDS_COURSE_KEYWORDS = [
   "私教",
   "半私教",
   "补习",
-  "swimschool",
+  "aquakids",
   "tutoring",
   "private lesson",
   "semi-private",
@@ -336,13 +336,15 @@ const KIDS_COURSE_KEYWORDS = [
 ] as const;
 
 const CHILD_CONTEXT_KEYWORDS = [
+  "child",
+  "child",
   "孩子",
   "儿童",
   "kids",
   "children",
   "junior",
   "little blades",
-  "swimschool",
+  "aquakids",
 ] as const;
 
 const COURSE_CONTEXT_KEYWORDS = [
@@ -373,8 +375,8 @@ export function specificContentSuggestion(
   const merchant = merchantInput.trim().toLowerCase();
   const note = noteInput.trim().toLowerCase();
   const combined = `${merchant} ${note}`;
-  const isClub =
-    merchant.includes("club") || combined.includes("the club");
+  const club =
+    merchant.includes("club") || combined.includes("membership club");
 
   if (
     merchant.includes("kidssential") ||
@@ -383,22 +385,22 @@ export function specificContentSuggestion(
     return {
       category: "Dining",
       subcategory: "孩子午餐",
-      basis: "SchoolLunch 保持餐饮 · 孩子午餐",
+      basis: "school lunch provider 保持餐饮 · 孩子午餐",
     };
   }
-  if (combined.includes("club shop")) {
+  if (combined.includes("club gear")) {
     return {
       category: "Shopping",
       subcategory: "儿童服饰",
-      basis: "按 Neon 方案：Club Shop 孩子衣服归购物 · 儿童服饰",
+      basis: "Club Gear 孩子衣服归购物 · 儿童服饰",
     };
   }
-  if (combined.includes("club restaurant")) {
+  if (combined.includes("intersections")) {
     return {
       category: "Dining",
       subcategory:
         suggestSubcategory("Dining", merchantInput, noteInput) || "正餐",
-      basis: "按 Neon 方案：club restaurant 餐饮归 Dining",
+      basis: "club restaurant 餐饮归餐饮",
     };
   }
 
@@ -406,7 +408,7 @@ export function specificContentSuggestion(
   const clubDues =
     /\bdues\b/.test(combined) ||
     combined.includes("俱乐部会费") ||
-    ((isClub || combined.includes("club") || combined.includes("俱乐部")) &&
+    ((club || combined.includes("club") || combined.includes("俱乐部")) &&
       (combined.includes("会费") || combined.includes("membership")));
   if (bankFee && clubDues) {
     const absAmount = Math.abs(amountCents ?? 0);
@@ -414,27 +416,27 @@ export function specificContentSuggestion(
       return {
         category: "Utilities & Subs",
         subcategory: "银行手续费与罚金",
-        basis: "按 Neon 方案：银行退票费单独归 Utilities & Subs · 银行手续费与罚金",
+        basis: "银行退票费单独归账单与订阅 · 银行手续费与罚金",
       };
     }
     return {
       category: "Entertainment",
       subcategory: "俱乐部会费",
-      basis: "按 Neon 方案：俱乐部会费归娱乐 · 俱乐部会费",
+      basis: "俱乐部会费归娱乐 · 俱乐部会费",
     };
   }
   if (bankFee) {
     return {
       category: "Utilities & Subs",
       subcategory: "银行手续费与罚金",
-      basis: "按 Neon 方案：银行退票费 / NSF 归 Utilities & Subs · 银行手续费与罚金",
+      basis: "银行退票费归账单与订阅 · 银行手续费与罚金",
     };
   }
   if (clubDues) {
     return {
       category: "Entertainment",
       subcategory: "俱乐部会费",
-      basis: "按 Neon 方案：俱乐部会费 dues 归娱乐 · 俱乐部会费",
+      basis: "俱乐部会费归娱乐 · 俱乐部会费",
     };
   }
 
@@ -459,7 +461,7 @@ export function specificContentSuggestion(
     return {
       category: "Entertainment",
       subcategory: "活动与社交",
-      basis: "按 Neon 方案：俱乐部活动归娱乐 · 活动与社交",
+      basis: "俱乐部活动归娱乐 · 活动与社交",
     };
   }
 
@@ -473,7 +475,7 @@ export function specificContentSuggestion(
     kidsSubcategory === "学费与托育" ||
     kidsSubcategory === "校园餐饮与杂费";
   const clubKidsCourse =
-    isClub &&
+    club &&
     (includesAny(combined, KIDS_COURSE_KEYWORDS) ||
       (includesAny(combined, ["skating", "choir", "swim", "滑冰", "合唱", "游泳"]) &&
         includesAny(combined, CHILD_CONTEXT_KEYWORDS)));
@@ -484,7 +486,7 @@ export function specificContentSuggestion(
     return {
       category: "Kids & Education",
       subcategory: kidsSubcategory || "课外班与私教",
-      basis: `按 Neon 方案：孩子教育支出归 Kids & Education · ${kidsSubcategory || "课外班与私教"}`,
+      basis: `孩子教育支出归育儿教育 · ${kidsSubcategory || "课外班与私教"}`,
     };
   }
 
@@ -537,10 +539,10 @@ export function suggestExpenseCategory(
 }
 
 export const ACCOUNT_KIND_LABELS: Record<AccountKind, string> = {
-  cash: "现金 Cash",
-  investment: "投资 Investment",
-  credit_card: "信用卡 Credit Card",
-  liability: "负债 Liability",
+  cash: "现金",
+  investment: "投资",
+  credit_card: "信用卡",
+  liability: "负债",
 };
 
 /** "$1,234.56" from integer cents; sign shown when negative. */
@@ -634,13 +636,13 @@ export const CATEGORY_META: Record<string, CategoryMeta> = {
   Dining: { zh: "餐饮", color: "#FF9F0A", icon: "utensils" },
   "酒水": { zh: "酒水", color: "#AC8E68", icon: "wine" },
   Transport: { zh: "交通", color: "#64D2FF", icon: "car" },
-  "Utilities & Subs": { zh: "", color: "#5AC8FA", icon: "zap" },
+  "Utilities & Subs": { zh: "账单与订阅", color: "#5AC8FA", icon: "zap" },
   Shopping: { zh: "购物", color: "#BF5AF2", icon: "bag" },
   Health: { zh: "医疗", color: "#FF6961", icon: "pill" },
   Travel: { zh: "旅行", color: "#00C7BE", icon: "plane" },
   Entertainment: { zh: "娱乐", color: "#FF375F", icon: "clapper" },
   "Kids & Education": {
-    zh: "Kids & Education",
+    zh: "育儿教育",
     color: "#5E5CE6",
     icon: "graduation",
   },
@@ -659,13 +661,14 @@ export function categoryMeta(category: string): CategoryMeta {
   );
 }
 
-/** Display name like "买菜 Groceries"; categories whose canonical name is
- * already Chinese (酒水) or kept in English (Utilities & Subs) show as-is. */
+/** Pure-Chinese display name (买菜 / 账单与订阅 / 育儿教育 …). The
+ * canonical English key stays in the data and remains a search alias
+ * server-side; it never shows in the UI. User-created categories show
+ * their own name as-is. */
 export function categoryLabel(category: string): string {
   const meta = categoryMeta(category);
-  if (!meta.zh || meta.zh === category) return category;
-  if (/[^\x00-\x7F]/.test(category)) return category;
-  return `${meta.zh} ${category}`;
+  if (meta.zh) return meta.zh;
+  return category;
 }
 
 /** "2026-12" → "2026年12月" */
@@ -693,12 +696,52 @@ export function daysRemainingExcludingToday(month: string): number {
   return 0;
 }
 
-/** Budget health color (Neon P1-6): <75% green, 75–100% orange,
- * >100% red. Shared by the budget page, overview bars and the ring. */
-export function budgetBarColor(spentCents: number, limitCents: number): string {
+/** Categories whose cap is a fixed bill paid in one go (rent/mortgage,
+ * utilities & subscriptions, kids' tuition & lessons). Reaching the
+ * cap there means "paid", not "about to overspend", so the bar never
+ * turns orange for them — only a real overspend is red. */
+export const FIXED_BUDGET_CATEGORIES: ReadonlySet<string> = new Set([
+  "Housing",
+  "Utilities & Subs",
+  "Kids & Education",
+]);
+
+export function isFixedBudgetCategory(category: string): boolean {
+  return FIXED_BUDGET_CATEGORIES.has(category);
+}
+
+/** True when a fixed category has essentially reached its cap without
+ * exceeding it — the bill is paid off for the month. */
+export function isBudgetPaidOff(
+  category: string,
+  spentCents: number,
+  limitCents: number,
+): boolean {
+  return (
+    isFixedBudgetCategory(category) &&
+    limitCents > 0 &&
+    spentCents <= limitCents &&
+    spentCents >= limitCents * 0.99
+  );
+}
+
+/** Budget health color: <75% green, 75–100% orange, >100% red — except
+ * fixed-bill categories (see above), which go neutral grey as they
+ * approach the cap and green once paid off; only overspend is red.
+ * Shared by the budget page, overview bars, drill-down and the ring. */
+export function budgetBarColor(
+  spentCents: number,
+  limitCents: number,
+  category?: string,
+): string {
   if (limitCents <= 0) return "var(--positive)";
   const ratio = spentCents / limitCents;
   if (ratio > 1) return "var(--expense)";
+  if (category && isFixedBudgetCategory(category)) {
+    if (ratio >= 0.99) return "var(--positive)";
+    if (ratio >= 0.75) return "var(--tertiary)";
+    return "var(--positive)";
+  }
   if (ratio >= 0.75) return "var(--warn)";
   return "var(--positive)";
 }
@@ -859,7 +902,7 @@ export function findRefundPairs<T extends RefundPairTx>(
         if (dateDistanceDays(positive.date, negative.date) > 62) return false;
         if (refundSignal) return true;
         // Without an explicit refund word, require a shared distinctive
-        // latin token (e.g. SwimSchool) so equal amounts do not fold by
+        // latin token (e.g. Aquakids) so equal amounts do not fold by
         // coincidence.
         const tokens = (text: string) =>
           new Set(
@@ -869,7 +912,7 @@ export function findRefundPairs<T extends RefundPairTx>(
               .filter(
                 (w) =>
                   w.length >= 4 &&
-                  !["isClub", "club", "member", "charge"].includes(w),
+                  !["club", "club", "member", "charge"].includes(w),
               ),
           );
         const positiveTokens = tokens(`${positive.merchant} ${positive.note}`);

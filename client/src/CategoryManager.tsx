@@ -13,6 +13,7 @@ import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
 import { useTaxonomy, type CategoryInfo } from "./taxonomy";
 import { CategoryIcon, ErrorNote } from "./ui";
+import { invalidateRules, invalidateTaxonomy } from "./queries";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -42,7 +43,7 @@ function SubRow({
   onError: (msg: string) => void;
 }) {
   const queryClient = useQueryClient();
-  const refresh = () => void queryClient.invalidateQueries();
+  const refresh = () => invalidateTaxonomy(queryClient);
   const [renaming, setRenaming] = useState(false);
   const [newName, setNewName] = useState(name);
   const [mergeTo, setMergeTo] = useState("");
@@ -202,7 +203,7 @@ function CategoryBlock({
   onError: (msg: string) => void;
 }) {
   const queryClient = useQueryClient();
-  const refresh = () => void queryClient.invalidateQueries();
+  const refresh = () => invalidateTaxonomy(queryClient);
   const [renaming, setRenaming] = useState(false);
   const [displayName, setDisplayName] = useState(info.displayName);
   const [mergeTo, setMergeTo] = useState("");
@@ -257,14 +258,9 @@ function CategoryBlock({
           <p className="truncate text-[17px] font-semibold text-[var(--text)]">
             {info.displayName}
           </p>
-          <p className="text-[13px] text-[var(--dim)]">
-            {info.name !== info.displayName && <>{info.name}</>}
-            {info.isSystem && (
-              <>
-                {info.name !== info.displayName && " · "}基础分类
-              </>
-            )}
-          </p>
+          {info.isSystem && (
+            <p className="text-[13px] text-[var(--dim)]">基础分类</p>
+          )}
         </div>
       </div>
 
@@ -411,7 +407,7 @@ function CategoryBlock({
 
 export function CategoryManager({ onBack }: { onBack: () => void }) {
   const queryClient = useQueryClient();
-  const { categories } = useTaxonomy();
+  const { categories, labelFor } = useTaxonomy();
   const [error, setError] = useState<string | null>(null);
   const [newCategory, setNewCategory] = useState("");
   const [newType, setNewType] = useState<"expense" | "income">("expense");
@@ -424,7 +420,7 @@ export function CategoryManager({ onBack }: { onBack: () => void }) {
     mutationFn: async () =>
       await api.createCategory({ name: newCategory.trim(), type: newType }),
     onSuccess: () => {
-      void queryClient.invalidateQueries();
+      invalidateTaxonomy(queryClient);
       setNewCategory("");
       setError(null);
     },
@@ -432,7 +428,7 @@ export function CategoryManager({ onBack }: { onBack: () => void }) {
   });
   const deleteRule = useMutation({
     mutationFn: async (id: number) => await api.deleteMyRule({ id }),
-    onSuccess: () => void queryClient.invalidateQueries(),
+    onSuccess: () => invalidateRules(queryClient),
     onError: (e) => setError(e instanceof Error ? e.message : "删除规则失败"),
   });
 
@@ -553,7 +549,7 @@ export function CategoryManager({ onBack }: { onBack: () => void }) {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[15px] text-[var(--text)]">
-                    「{r.pattern}」→ {r.category}
+                    「{r.pattern}」→ {labelFor(r.category)}
                     {r.subcategory ? ` · ${r.subcategory}` : ""}
                   </span>
                   <span className="mt-0.5 block text-[13px] text-[var(--dim)]">

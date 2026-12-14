@@ -10,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import {
   budgetBarColor,
+  isBudgetPaidOff,
   centsToDollarInput,
   daysInMonth,
   daysRemainingExcludingToday,
@@ -20,6 +21,7 @@ import {
 } from "./lib";
 import { useTaxonomy } from "./taxonomy";
 import { CategoryIcon, ErrorNote, KpiMoney, MonthCapsule } from "./ui";
+import { invalidateBudget } from "./queries";
 import { Ellipsis } from "lucide-react";
 
 export function BudgetTab({
@@ -155,7 +157,7 @@ export function BudgetTab({
       }
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries();
+      invalidateBudget(queryClient);
       setEditing(false);
       setError(null);
       setSavedNote("预算已保存");
@@ -221,7 +223,7 @@ export function BudgetTab({
               <div
                 role="menu"
                 aria-label="预算管理"
-                className="glass absolute right-0 top-full z-30 mt-2 w-52 overflow-hidden rounded-3xl p-1.5"
+                className="glass absolute right-0 top-full z-30 mt-2 w-52 overflow-hidden rounded-[20px] p-1.5"
               >
                 <button
                   type="button"
@@ -492,7 +494,7 @@ export function BudgetTab({
                             className="h-full rounded-full"
                             style={{
                               width: `${Math.max(0, Math.min(100, row.ratio * 100))}%`,
-                              background: budgetBarColor(row.spent, row.cap),
+                              background: budgetBarColor(row.spent, row.cap, row.category),
                             }}
                           />
                           {showTimeMark && (
@@ -512,12 +514,16 @@ export function BudgetTab({
                             color:
                               row.spent > row.cap
                                 ? "var(--danger-text)"
-                                : "var(--dim)",
+                                : isBudgetPaidOff(row.category, row.spent, row.cap)
+                                  ? "var(--positive)"
+                                  : "var(--dim)",
                           }}
                         >
                           {row.spent > row.cap
                             ? `超支 ${fmtMoney(row.spent - row.cap)}`
-                            : `剩 ${fmtMoney(row.cap - row.spent)}`}
+                            : isBudgetPaidOff(row.category, row.spent, row.cap)
+                              ? "已付清"
+                              : `剩 ${fmtMoney(row.cap - row.spent)}`}
                         </p>
                       </>
                     )}

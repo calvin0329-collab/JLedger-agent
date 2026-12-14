@@ -2,7 +2,13 @@
 // segmented controls, glass buttons, pending tags, and the
 // category/subcategory pickers reused by the inbox and flow pages.
 
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import {
   Baby,
   BookOpen,
@@ -340,7 +346,7 @@ export function MonthCapsule({
         <ChevronDown size={14} aria-hidden className="text-[var(--dim)]" />
       </button>
       {open && (
-        <div className="glass absolute left-0 top-full z-30 mt-2 w-52 rounded-3xl p-2">
+        <div className="glass absolute left-0 top-full z-30 mt-2 w-52 rounded-[20px] p-2">
           <div className="flex items-center justify-between px-1 pb-1">
             <button
               type="button"
@@ -404,5 +410,136 @@ export function ErrorNote({ message }: { message: string | null }) {
       <CircleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
       <span>{message}</span>
     </p>
+  );
+}
+
+/** Bottom sheet as a real modal dialog: role="dialog" + aria-modal,
+ * background scroll locked, Esc / overlay tap / drag-down to close,
+ * focus trapped inside and returned to the opener on close. The
+ * overlay tracks the visual viewport so the sheet (and its fixed
+ * footer save button) stays above the on-screen keyboard. */
+export function BottomSheet({
+  label,
+  onClose,
+  children,
+}: {
+  label: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState<{ height: number; top: number } | null>(null);
+  const [dragY, setDragY] = useState(0);
+  const dragRef = useRef<{ startY: number; pointerId: number } | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    // Focus the sheet only when nothing inside claimed focus first
+    // (the add-transaction form autofocuses its amount field).
+    if (!sheetRef.current?.contains(document.activeElement)) {
+      sheetRef.current?.focus({ preventScroll: true });
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== "Tab" || !sheetRef.current) return;
+      const focusables = sheetRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (!first || !last) return;
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    const vv = window.visualViewport;
+    const syncViewport = () => {
+      if (vv) setViewport({ height: vv.height, top: vv.offsetTop });
+    };
+    syncViewport();
+    vv?.addEventListener("resize", syncViewport);
+    vv?.addEventListener("scroll", syncViewport);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+      vv?.removeEventListener("resize", syncViewport);
+      vv?.removeEventListener("scroll", syncViewport);
+      previouslyFocused?.focus?.({ preventScroll: true });
+    };
+  }, []);
+
+  const maxHeight = viewport ? Math.floor(viewport.height * 0.94) : undefined;
+
+  return (
+    <div
+      className="fixed inset-x-0 z-40 bg-black/40 backdrop-blur-[2px]"
+      style={
+        viewport
+          ? { top: viewport.top, height: viewport.height }
+          : { top: 0, bottom: 0 }
+      }
+      onClick={onClose}
+    >
+      <div className="pb-safe absolute inset-x-0 bottom-0 mx-auto w-full max-w-xl px-4">
+        <div
+          ref={sheetRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label={label}
+          tabIndex={-1}
+          className="sheet-enter mb-4 flex flex-col bg-[var(--surface)] shadow-2xl outline-none"
+          style={{
+            borderRadius: 20,
+            maxHeight: maxHeight ?? "92dvh",
+            transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
+            transition: dragRef.current ? "none" : "transform 180ms ease",
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            aria-hidden
+            className="flex h-9 shrink-0 cursor-grab touch-none items-center justify-center active:cursor-grabbing"
+            onPointerDown={(e) => {
+              dragRef.current = { startY: e.clientY, pointerId: e.pointerId };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const drag = dragRef.current;
+              if (!drag || drag.pointerId !== e.pointerId) return;
+              setDragY(Math.max(0, e.clientY - drag.startY));
+            }}
+            onPointerUp={(e) => {
+              const drag = dragRef.current;
+              dragRef.current = null;
+              if (!drag) return;
+              const dy = e.clientY - drag.startY;
+              setDragY(0);
+              if (dy > 90) onCloseRef.current();
+            }}
+            onPointerCancel={() => {
+              dragRef.current = null;
+              setDragY(0);
+            }}
+          >
+            <span className="h-1 w-9 rounded-full bg-[var(--dim)]/40" />
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+        </div>
+      </div>
+    </div>
   );
 }

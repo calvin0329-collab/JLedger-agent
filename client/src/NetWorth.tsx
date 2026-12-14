@@ -19,7 +19,8 @@ import {
   shiftMonth,
   type AccountKind,
 } from "./lib";
-import { ErrorNote, KpiMoney } from "./ui";
+import { BottomSheet, ErrorNote, KpiMoney } from "./ui";
+import { invalidateAccounts } from "./queries";
 
 type NetWorth = ApiResponse<typeof api, "getNetWorth">;
 type Account = NetWorth["accounts"][number];
@@ -36,10 +37,10 @@ const KIND_ZH: Record<AccountKind, string> = {
 };
 
 const KIND_FORM_LABELS: Record<AccountKind, string> = {
-  cash: "现金 Cash",
-  investment: "投资 Investment",
-  credit_card: "信用卡 Credit Card",
-  liability: "负债 Liability",
+  cash: "现金",
+  investment: "投资",
+  credit_card: "信用卡",
+  liability: "负债",
 };
 
 /** Stacked-bar / icon colors (Neon P0-2). */
@@ -87,7 +88,7 @@ function displayBalance(account: Account): number {
 
 function AccountRow({ account }: { account: Account }) {
   const queryClient = useQueryClient();
-  const refresh = () => void queryClient.invalidateQueries();
+  const refresh = () => invalidateAccounts(queryClient);
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -213,7 +214,7 @@ function AddAccountForm({ onDone }: { onDone: () => void }) {
     mutationFn: async (args: Parameters<typeof api.addAccount>[0]) =>
       await api.addAccount(args),
     onSuccess: () => {
-      void queryClient.invalidateQueries();
+      invalidateAccounts(queryClient);
       onDone();
     },
     onError: (e) => setError(e instanceof Error ? e.message : "添加失败"),
@@ -528,15 +529,6 @@ export function NetWorthTab() {
       ? (monthDelta / Math.abs(prevSnap.netWorthCents)) * 100
       : null;
 
-  useEffect(() => {
-    if (!showAdd) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setShowAdd(false);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [showAdd]);
-
   const liabilityTotal = data ? data.creditCardCents + data.liabilityCents : 0;
 
   const gridCells: { kind: AccountKind; cents: number; asset: boolean }[] = data
@@ -770,23 +762,11 @@ export function NetWorthTab() {
       )}
 
       {showAdd && (
-        <div
-          className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px]"
-          onClick={() => setShowAdd(false)}
-        >
-          <div className="absolute inset-x-0 bottom-0 mx-auto w-full max-w-xl px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-            <div
-              className="max-h-[82vh] overflow-y-auto rounded-[28px] bg-[var(--surface)] p-4 shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div
-                aria-hidden
-                className="mx-auto mb-3 h-1 w-9 rounded-full bg-[var(--dim)]/40"
-              />
-              <AddAccountForm onDone={() => setShowAdd(false)} />
-            </div>
+        <BottomSheet label="新增账户" onClose={() => setShowAdd(false)}>
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+            <AddAccountForm onDone={() => setShowAdd(false)} />
           </div>
-        </div>
+        </BottomSheet>
       )}
     </div>
   );
