@@ -7,7 +7,7 @@
 | p0-core | Shared pure rules and compatible exports | L3 | codex:sol | gemini:neon RO high | medium | packages/core, scripts/sync-core.ts, server/src/constants.ts, client/src/lib.ts | p0-parity | DONE | 0 |
 | p0-app | Expo dev client and five Chinese tabs | L2 | gemini:neon | codex:astra | medium | apps/mobile except AGENTS.md | agreed core API | DONE | 0 |
 | p0-seed | Synthetic three-month fixtures | L2 | codex:sol | gemini:neon RO | medium | scripts/seed-fake* | challenge | DONE | 0 |
-| p0-gate | Muse test copy and iOS Simulator checks | L3 | coordinator | gemini:neon RO | high | evidence only | all P0 code | BLOCKED (Mac toolchain, Muse test-copy approval) | 0 |
+| p0-gate | Muse test copy and iOS Simulator checks | L3 | coordinator | gemini:neon RO | high | evidence only | all P0 code | BLOCKED (Mac toolchain, Muse test copy deferred) | 0 |
 
 ## P0 checkpoint · 2026-12-14
 
@@ -21,7 +21,7 @@ All four local deliverables passed review and local tests. Core and mobile stric
 
 - Local checks reproduced the Windows baseline with Node 24.13.1 and Bun 1.3.11. All 133 tests, 372 assertions and four snapshots passed, along with core, mobile and script typechecks, the Expo dependency check and the constants mirror check. The iOS JavaScript export succeeded.
 - Simulator acceptance remains open. `npx expo run:ios` completed prebuild and stopped before native compilation because full Xcode was unavailable. Install and configure Xcode, the iOS Simulator runtime and CocoaPods, then verify all five tabs, both appearances and safe areas and attach real simulator screenshots.
-- Muse acceptance remains open. Both the baseline and the branch return the same local `TS2688` errors. Run the root typecheck in the genuine Muse builder and, after approval to publish to a disposable Space, compare the two revisions in that Space with the same fictional fixture. See [Mac verification evidence](REVIEWS.md#p0-gate--mac-verification--2026-12-14).
+- Muse test-copy publication is deferred at the owner's direction for this round. Both the baseline and the branch return the same local `TS2688` errors. When Muse acceptance resumes, run the root typecheck in the genuine Muse builder and compare both revisions in a disposable Space with the same fictional fixture after test-copy publication is authorized. See [Mac verification evidence](REVIEWS.md#p0-gate--mac-verification--2026-12-14).
 
 ## Acceptance
 
