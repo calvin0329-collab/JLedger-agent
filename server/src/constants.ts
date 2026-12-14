@@ -116,7 +116,7 @@ const GROCERY_ITEM_RULES: [readonly string[], string][] = [
 ];
 
 const DINING_ITEM_RULES: [readonly string[], string][] = [
-  [["kidssential", "lunch program", "学校午餐", "孩子午餐"], "孩子午餐"],
+  [["lunch program", "学校午餐", "孩子午餐"], "孩子午餐"],
   // Sweet / snack items before the generic fries rule: club restaurant
   // sweet fries and cheese crackers are 小吃甜点, not 快餐.
   [["sweet fries", "cheese crackers", "yogurt parfait", "蛋糕", "甜点", "马卡龙", "macaron", " pastry", "pastry", "croissant", "可颂", "饼干", "cookie", "cracker", "parfait"], "小吃甜点"],
@@ -138,12 +138,12 @@ const KIDS_EDUCATION_ITEM_RULES: [readonly string[], string][] = [
   [["营地", "夏令营", "冬令营", "春令营", "day camp", "summer camp", "march break camp", "camp program"], "营地项目"],
   [["学费", "托育", "幼儿园", "tuition", "daycare", "childcare", "preschool", "nursery school"], "学费与托育"],
   [["校园餐饮", "校内餐饮", "学校餐费", "meal plan", "campus dining", "school fees", "校园杂费"], "校园餐饮与杂费"],
-  [["课外班", "兴趣班", "私教", "半私教", "补习", "aquakids", "滑冰", "合唱", "游泳", "钢琴", "舞蹈", "足球课", "篮球课", "网球课", "skating", "learn to skate", "little blades", "choir", "swim", "lesson", "tutoring", "private lesson", "semi-private"], "课外班与私教"],
+  [["课外班", "兴趣班", "私教", "半私教", "补习", "滑冰", "合唱", "游泳", "钢琴", "舞蹈", "足球课", "篮球课", "网球课", "skating", "learn to skate", "choir", "swim", "lesson", "tutoring", "private lesson", "semi-private"], "课外班与私教"],
 ];
 
 const ENTERTAINMENT_ITEM_RULES: [readonly string[], string][] = [
   [["俱乐部会费", "会费", "dues", "membership dues", "club dues"], "俱乐部会费"],
-  [["活动与社交", "elsa", "outdoor skate", "social event", "club event", "俱乐部活动", "社交活动"], "活动与社交"],
+  [["活动与社交", "social event", "club event", "俱乐部活动", "社交活动"], "活动与社交"],
   [["电影", "演出", "movie", "cinema", "concert"], "电影/演出"],
   [["彩票", "lotto", "olg", "游戏", "game"], "游戏"],
   [["书", "音乐", "book", "music"], "书影音"],
@@ -189,21 +189,21 @@ export function classifyLineItem(nameInput: string, category: string): string {
 const SUBCATEGORY_KEYWORD_RULES: Record<string, [readonly string[], string][]> = {
   Dining: [
     // The school lunch provider is the kids' school lunch program (user-confirmed);
-    // "kidssential" stem covers the provider-name spellings.
+    // stem covers the provider-name spellings.
     // It stays Dining · 孩子午餐 under the Neon scheme — never moved to
     // Kids & Education.
-    [["kidssential", "lunch program", "学校午餐", "孩子午餐"], "孩子午餐"],
-    [["sweet fries", "cheese crackers", "yogurt parfait", "甜点", "蛋糕", "小吃", "bakery", "面包房", "ladurée", "laduree", "patisserie", "马卡龙", "macaron", "cracker", "parfait"], "小吃甜点"],
+    [["lunch program", "学校午餐", "孩子午餐"], "孩子午餐"],
+    [["sweet fries", "cheese crackers", "yogurt parfait", "甜点", "蛋糕", "小吃", "bakery", "面包房", "patisserie", "马卡龙", "macaron", "cracker", "parfait"], "小吃甜点"],
     [["咖啡", "奶茶", "coffee", "cafe", "café", "tim hortons", "starbucks", "茶饮", "果汁", "juice"], "咖啡奶茶"],
     [["外卖", "delivery", "uber eats", "doordash", "饭团"], "外卖"],
     [["快餐", "汉堡", "炸鸡", "burger", "mcdonald", "kfc", "hot dog", "热狗", "food court"], "快餐"],
-    [["chicken fingers", "butter pasta", "午饭", "晚饭", "午餐", "晚餐", "早餐", "正餐", "lunch", "dinner", "breakfast", "餐厅", "餐馆", "restaurant", "intersections"], "正餐"],
+    [["chicken fingers", "butter pasta", "午饭", "晚饭", "午餐", "晚餐", "早餐", "正餐", "lunch", "dinner", "breakfast", "餐厅", "餐馆", "restaurant", ], "正餐"],
   ],
   "Kids & Education": [
     [["营地", "夏令营", "冬令营", "春令营", "day camp", "summer camp", "march break camp", "camp program"], "营地项目"],
     [["学费", "托育", "幼儿园", "tuition", "daycare", "childcare", "preschool", "nursery school"], "学费与托育"],
     [["校园餐饮", "校内餐饮", "学校餐费", "meal plan", "campus dining", "school fees", "校园杂费"], "校园餐饮与杂费"],
-    [["课外班", "兴趣班", "私教", "半私教", "补习", "aquakids", "滑冰", "合唱", "游泳", "钢琴", "舞蹈", "足球课", "篮球课", "网球课", "skating", "learn to skate", "little blades", "choir", "swim", "lesson", "tutoring", "private lesson", "semi-private", "课程"], "课外班与私教"],
+    [["课外班", "兴趣班", "私教", "半私教", "补习", "滑冰", "合唱", "游泳", "钢琴", "舞蹈", "足球课", "篮球课", "网球课", "skating", "learn to skate", "choir", "swim", "lesson", "tutoring", "private lesson", "semi-private", "课程"], "课外班与私教"],
   ],
   "酒水": [
     [["啤酒", "beer"], "啤酒"],
@@ -221,7 +221,7 @@ const SUBCATEGORY_KEYWORD_RULES: Record<string, [readonly string[], string][]> =
   ],
   Entertainment: [
     [["俱乐部会费", "会费", "dues", "membership dues", "club dues"], "俱乐部会费"],
-    [["活动与社交", "elsa", "outdoor skate", "social event", "club event", "俱乐部活动", "社交活动"], "活动与社交"],
+    [["活动与社交", "social event", "club event", "俱乐部活动", "社交活动"], "活动与社交"],
     [["电影", "演出", "movie", "cinema", "concert"], "电影/演出"],
     [["彩票", "lotto", "olg", "游戏", "game"], "游戏"],
     [["书", "音乐", "book", "music"], "书影音"],
@@ -246,7 +246,7 @@ const SUBCATEGORY_KEYWORD_RULES: Record<string, [readonly string[], string][]> =
     [["保险", "牌照", "insurance", "licence", "license"], "保险/牌照"],
   ],
   Shopping: [
-    [["儿童服饰", "儿童服装", "孩子衣服", "孩子鞋", "儿童鞋", "club gear", "kids sweatpant", "kids sweater", "kids clothing", "children's clothing", "childrens clothing", "kids shoes", "children shoes"], "儿童服饰"],
+    [["儿童服饰", "儿童服装", "孩子衣服", "孩子鞋", "儿童鞋", "kids sweatpant", "kids sweater", "kids clothing", "children's clothing", "childrens clothing", "kids shoes", "children shoes"], "儿童服饰"],
     [["孩子", "儿童", "宝宝", "kids", "baby"], "孩子用品"],
     [["运动", "滑雪", "户外", "decathlon", "迪卡侬", "sports"], "运动户外"],
     [["电子", "手机", "电脑", "耳机", "electronics"], "电子产品"],
@@ -303,9 +303,6 @@ const ALCOHOL_KEYWORDS = [
 
 const DINING_MERCHANT_KEYWORDS = [
   "tim hortons",
-  "ladurée",
-  "laduree",
-  "kidssential",
   "restaurant",
   "cafe",
   "café",
@@ -317,8 +314,6 @@ const DINING_MERCHANT_KEYWORDS = [
 ] as const;
 
 const GROCERY_MERCHANT_KEYWORDS = [
-  "freshway",
-  "foodmart",
   "grocery",
   "groceries",
   "supermarket",
@@ -373,15 +368,12 @@ const KIDS_COURSE_KEYWORDS = [
   "私教",
   "半私教",
   "补习",
-  "aquakids",
   "tutoring",
   "private lesson",
   "semi-private",
   "learn to skate",
   "beginner skating",
-  "little blades",
-  "junior choir",
-] as const;
+  ] as const;
 
 const CHILD_CONTEXT_KEYWORDS = [
   "child",
@@ -390,9 +382,7 @@ const CHILD_CONTEXT_KEYWORDS = [
   "kids",
   "children",
   "junior",
-  "little blades",
-  "aquakids",
-] as const;
+  ] as const;
 
 const COURSE_CONTEXT_KEYWORDS = [
   ...KIDS_COURSE_KEYWORDS,
@@ -416,8 +406,7 @@ const COURSE_CONTEXT_KEYWORDS = [
 /**
  * Content-first rules from the Neon scheme. A multi-purpose merchant
  * such as a membership club must never be classified by merchant alone:
- * children's lessons, club dues, bank penalties, the club restaurant,
- * and Club Gear clothing each land in a different category, while the
+ * children's lessons, club dues, bank penalties, each land in a different category, while the
  * merchant dimension still totals the club.
  * These rules therefore outrank a learned blanket merchant rule in
  * the smart suggestion engine. The school lunch provider is the explicit
@@ -435,7 +424,6 @@ export function specificContentSuggestion(
     merchant.includes("club") || combined.includes("membership club");
 
   if (
-    merchant.includes("kidssential") ||
     includesAny(note, KIDS_LUNCH_NOTE_KEYWORDS)
   ) {
     return {
@@ -445,22 +433,7 @@ export function specificContentSuggestion(
     };
   }
 
-  if (combined.includes("club gear")) {
-    return {
-      category: "Shopping",
-      subcategory: "儿童服饰",
-      basis: "Club Gear 孩子衣服归购物 · 儿童服饰",
-    };
-  }
 
-  if (combined.includes("intersections")) {
-    return {
-      category: "Dining",
-      subcategory:
-        suggestSubcategory("Dining", merchantInput, noteInput) || "正餐",
-      basis: "club restaurant 餐饮归餐饮",
-    };
-  }
 
   const bankFee = includesAny(combined, BANK_FEE_KEYWORDS);
   const clubDues =
@@ -471,7 +444,7 @@ export function specificContentSuggestion(
   if (bankFee && clubDues) {
     // A combined dues + returned-payment entry should be split by the
     // caller; if it arrives as one row, the amount tells which part
-    // dominates (a $50 return charge vs. the monthly dues).
+    // dominates (a small return fee vs. the monthly dues).
     const absAmount = Math.abs(amountCents ?? 0);
     if (absAmount > 0 && absAmount <= 10000) {
       return {
@@ -502,8 +475,6 @@ export function specificContentSuggestion(
   }
 
   const clubActivity =
-    combined.includes("elsa") ||
-    combined.includes("outdoor skate") ||
     combined.includes("活动与社交") ||
     combined.includes("俱乐部活动") ||
     combined.includes("社交活动") ||
@@ -599,7 +570,7 @@ export function suggestExpenseCategory(
     return includesAny(note, DINING_NOTE_STRONG) ? "Dining" : "Groceries";
   }
 
-  // A known merchant decides before generic note words, so a Freshway
+  // A known merchant decides before generic note words, so a supermarket
   // receipt noted "买菜做午餐" stays Groceries.
   if (includesAny(merchant, DINING_MERCHANT_KEYWORDS)) return "Dining";
   if (includesAny(merchant, GROCERY_MERCHANT_KEYWORDS)) return "Groceries";
@@ -718,7 +689,7 @@ export const NEW_CATEGORY_COLORS = [
 
 const CATEGORY_KEYWORD_RULES: [readonly string[], string][] = [
   [
-    ["学费", "托育", "幼儿园", "tuition", "daycare", "childcare", "课外班", "兴趣班", "私教", "半私教", "补习", "aquakids", "夏令营", "冬令营", "day camp", "summer camp", "校园餐饮", "meal plan"],
+    ["学费", "托育", "幼儿园", "tuition", "daycare", "childcare", "课外班", "兴趣班", "私教", "半私教", "补习", "夏令营", "冬令营", "day camp", "summer camp", "校园餐饮", "meal plan"],
     "Kids & Education",
   ],
   [
@@ -746,11 +717,11 @@ const CATEGORY_KEYWORD_RULES: [readonly string[], string][] = [
     "Housing",
   ],
   [
-    ["club gear", "儿童服饰", "儿童服装", "孩子衣服", "amazon", "ikea", "宜家", "walmart", "best buy", "apple store", "服装", "衣物", "购物", "shopping"],
+    ["儿童服饰", "儿童服装", "孩子衣服", "amazon", "ikea", "宜家", "walmart", "best buy", "apple store", "服装", "衣物", "购物", "shopping"],
     "Shopping",
   ],
   [
-    ["intersections"],
+    [],
     "Dining",
   ],
 ];
@@ -791,7 +762,6 @@ export function keywordCategorySuggestion(
     // The strong layer's weakest branch is a generic meal word in the
     // note alone; merchant-driven matches are high confidence.
     const kidsLunch =
-      merchant.includes("kidssential") ||
       includesAny(note, KIDS_LUNCH_NOTE_KEYWORDS);
     const merchantDriven =
       kidsLunch ||
@@ -870,7 +840,7 @@ export const DOMAIN_SIGNALS: readonly DomainSignal[] = [
     // domain and the engine never proposes a duplicate “教育” category.
     keywords: [
       "学费", "托育", "兴趣班", "课外班", "补习", "幼儿园学费", "tuition",
-      "daycare", "childcare", "aquakids", "夏令营", "day camp",
+      "daycare", "childcare", "夏令营", "day camp",
     ],
     kind: "category",
     category: "Kids & Education",

@@ -1611,7 +1611,7 @@ export const Actions = {
 
   suggestCategory: defineAction({
     description:
-      "Smart classification suggestion for a would-be transaction: returns the category/subcategory to use, the confidence (high/medium/low), the basis in words, and — when no existing category fits but the same kind of expense keeps appearing — a proposed new category or subcategory for the user to approve. Priority: an explicitly given category (never overridden) > Neon content rules (Club lessons/dues/club restaurant/Club Gear, kids' education, bank NSF fees, school lunch provider staying Dining) > the user's learned rules > their approval history for the merchant > generic keyword rules. Null category means no confident suggestion; the entry stays Uncategorized.",
+      "Smart classification suggestion for a would-be transaction: returns the category/subcategory to use, the confidence (high/medium/low), the basis in words, and — when no existing category fits but the same kind of expense keeps appearing — a proposed new category or subcategory for the user to approve. Priority: an explicitly given category (never overridden) > Neon content rules (club lessons/dues, kids' education, bank NSF fees, school lunch provider staying Dining) > the user's learned rules > their approval history for the merchant > generic keyword rules. Null category means no confident suggestion; the entry stays Uncategorized.",
     request: z.object({
       type: z.enum(TX_TYPES),
       merchant: z.string().max(120).default(""),
