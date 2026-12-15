@@ -9,6 +9,22 @@
 | p0-seed | Synthetic three-month fixtures | L2 | codex:sol | gemini:neon RO | medium | scripts/seed-fake* | challenge | DONE | 0 |
 | p0-gate | iOS Simulator acceptance | L3 | coordinator | gemini:neon RO | high | evidence only | all P0 code | DONE | 0 |
 
+## P1 work queue
+
+| ID | Title | Level | Executor | Reviewer | Effort | Files owned | Deps | Status | Repairs |
+|---|---|---|---|---|---|---|---|---|---|
+| p1-plan-challenge | Challenge P1 local-ledger plan | L2 | coordinator (Neon) | codex:astra RO | medium | read-only | P0 DONE | DONE | 0 |
+| p1-deps | Install P1 SQLite/Drizzle/Query/File deps in apps/mobile | L1 | coordinator | deterministic checks | low | apps/mobile/package.json, apps/mobile/bun.lock, apps/mobile/app.json | p1-plan-challenge | DONE | 0 |
+| p1-schema-repo | Local SQLite schema, versioned migrations, and Muse-parity repository | L3 | codex:sol | gemini:neon RO high | medium | apps/mobile/src/data/schema.ts, db.ts, bun-db.ts, expo-db.ts, migrations.ts, repo.ts, index.ts, apps/mobile/tests/schema-migrations.test.ts, apps/mobile/tests/repo-parity.test.ts | p1-deps | DONE | 1 |
+| p1-export-import | Versioned JSON export, atomic replace import, and RFC-4180 CSV export | L3 | codex:sol | gemini:neon RO high | medium | apps/mobile/src/data/export.ts, apps/mobile/src/data/index.ts, apps/mobile/tests/export-import.test.ts | p1-schema-repo | DONE | 0 |
+| p1-ui | Five-tab local ledger UI, manual entry, categories, destructive import confirm | L3 | gemini:neon | codex:astra RO high | medium | apps/mobile/app/**, apps/mobile/src/components/**, apps/mobile/src/hooks/**, apps/mobile/src/utils/**, apps/mobile/src/core.ts, apps/mobile/src/theme.ts, apps/mobile/tests/ui-p1.test.ts | p1-export-import | DONE | 2 |
+| p1-gate | Native iOS Simulator SQLite smoke + full P1 acceptance | L3 | coordinator | codex:astra RO high (if gate code) | high | evidence only | all P1 code | DONE | 0 |
+
+## P1 checkpoint · 2026-12-14
+- All P1 tasks (`p1-plan-challenge`, `p1-deps`, `p1-schema-repo`, `p1-export-import`, `p1-ui`, `p1-gate`) are `DONE` via `xflow` multi-model execution & read-only reviews.
+- Native iOS Simulator (`iPhone 18 Pro`, iOS `27.3`) passed `expo-sqlite` migration/FK smoke, live `$23.50` CRUD persistence, light/dark rendering, and 8 visual screenshots archived under `.agents/evidence/p1-gate/`.
+- Deterministic checks passed (`206` tests, `852` assertions, `4` snapshots) with protected Muse paths unchanged vs `703d844`.
+
 ## P0 checkpoint · 2026-12-14
 
 All P0 deliverables and iOS Simulator acceptance are complete. Core and mobile strict typechecks passed, 133 tests (372 assertions, 4 snapshots) passed, and all five Chinese tabs passed visual and navigation verification in both light and dark modes on `iPhone 18 Pro` (iOS 27.3). P0 is closed and P1 is unblocked.
@@ -17,7 +33,7 @@ Screenshots and verification table are recorded in [REVIEWS.md](REVIEWS.md#p0-ga
 
 ### Quota note · 2026-12-14
 
-- Codex CLI quota is currently exhausted (reset time not reported). Per [AGENTS.md](../AGENTS.md) §4 and [DECISIONS.md](DECISIONS.md) (Claude and Carbon disabled by owner), cross-family review for upcoming P1 work requires Codex (Sol/Astra) quota to reset or explicit owner direction on reviewer routing before opening P1 tasks.
+- Codex primary 5-hour quota window reset on `2026-12-14 18:58:43 EST` (verified via minimal `codex exec` probe after `xflow doctor` passed with `/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS` on `PATH`). The 7-day secondary window remains at ~92% until `2026-12-19 01:12:17 EST`, so conserve Codex quota for `p1-plan-challenge` (Astra RO), `p1-schema-repo` / `p1-export-import` (Sol), and cross-family UI/gate review (Astra).
 
 ### 延后的 Muse 验收
 

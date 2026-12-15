@@ -1,11 +1,13 @@
 import { StyleSheet } from "react-native";
 import { Tabs } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { useLedgerContext } from "../../src/hooks/LedgerProvider";
 import { TABS } from "../../src/navigation";
 import { useTheme } from "../../src/theme";
 
 export default function TabsLayout() {
   const theme = useTheme();
+  const { triggerRootReset } = useLedgerContext();
 
   return (
     <Tabs
@@ -28,6 +30,11 @@ export default function TabsLayout() {
         <Tabs.Screen
           key={tab.name}
           name={tab.name}
+          listeners={{
+            tabPress: () => {
+              triggerRootReset();
+            },
+          }}
           options={{
             title: tab.title,
             tabBarIcon: ({ color, focused, size }) => (

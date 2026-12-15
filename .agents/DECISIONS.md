@@ -17,3 +17,11 @@
 
 ## Mac handoff — 2026-12-14
 The owner authorized creating and pushing only ios-p0 for handoff. No merge, release or main push. This supersedes the earlier local-only instruction for this one push. Continue on the Mac from .agents/HANDOFF.md. Keep usage and raw logs local.
+
+## P1 — 2026-12-14
+- **Schema & 7-table resolution**: Preserve exact column, default, nullability, and index parity for all 9 Muse tables from `server/src/schema.ts` (`deleteAccount` archives `archived = 1`, leaving transactions intact). Add `transactions.(fingerprint, updated_at, origin_ref)` and create **7** separate new tables (`chat_messages`, `chat_summary`, `attachments`, `pending_actions`, `statement_imports`, `statement_lines`, `outbox`), resolving the "6 vs 7" prose discrepancy in `docs/ios-plan.md`.
+- **Fingerprint non-uniqueness**: `transactions.fingerprint` is a **non-unique** indexed duplicate-detection hint so legitimate identical same-day expenses are never blocked by a `UNIQUE` constraint.
+- **Migrations & driver parity**: Use versioned, transactional SQL migrations (`schema_migrations`), enforce and verify `PRAGMA foreign_keys = ON` on both `expo-sqlite` and `bun:sqlite` drivers, and preserve user-renamed `categories.display_name` across restarts and re-seeding.
+- **Export / Import integrity**: JSON export/import (`schemaVersion: 1`) uses **replace** semantics inside a single atomic SQLite transaction with strict Zod + referential integrity validation (rejecting malformed rows, duplicate IDs, orphan references, unsafe cent values, and unsupported schema versions with full rollback), preserves `sqlite_sequence` so deleted high IDs round-trip cleanly without breaking `AUTOINCREMENT`, and exports `attachments` as metadata-only in P1 (no binary bytes).
+- **Task separation & L3 routing**: Separate destructive export/import (`p1-export-import`, L3) from repository/schema (`p1-schema-repo`, L3). Classify UI destructive import confirmation & replacement as L3 (`p1-ui` reviewed by `codex:astra` `gpt-6.3-astra` high). Keep P1 commits on `ios-p0` per `TASKS.md` while conserving Codex's remaining ~8% weekly quota.
+- High effort used? yes (`gemini:neon RO high` for `p1-schema-repo` and `p1-export-import`; `codex:astra` high for `p1-ui` and any coordinator-authored L3 gate code).
