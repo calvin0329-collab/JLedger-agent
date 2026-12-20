@@ -173,8 +173,14 @@ function AppShell() {
     setTab("flow");
   }
 
+  function openFlowCategory(category: string) {
+    setFlowPreset({ date: null, category, subcategory: "", query: "" });
+    setTab("flow");
+    requestAnimationFrame(() => window.scrollTo(0, 0));
+  }
+
   return (
-    <div className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
+    <div className="min-h-dvh bg-[var(--bg)] text-[var(--label)]">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
 
       {/* Bottom padding clears the 52px floating tab bar plus its
@@ -223,6 +229,7 @@ function AppShell() {
             month={month}
             onMonthChange={setMonth}
             onManage={() => openSubPage({ kind: "manage" })}
+            onOpenFlowCategory={openFlowCategory}
           />
         )}
         {tab === "networth" && <NetWorthTab key={tabNonce} />}
@@ -277,11 +284,11 @@ function AppShell() {
                   aria-selected={selected}
                   aria-label={id === "inbox" && pendingCount > 0 ? `收件箱，${pendingCount} 笔待核实` : label}
                   onClick={() => goTab(id)}
-                  className="press-scale relative flex min-w-0 flex-1 flex-col items-center justify-center rounded-full px-0.5 py-0.5"
+                  className="press-scale relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center rounded-full px-0.5 py-0.5"
                   style={{
                     color: selected
                       ? "var(--tab-selected-text)"
-                      : "var(--dim)",
+                      : "var(--label-2)",
                   }}
                 >
                   {selected && (
@@ -302,14 +309,14 @@ function AppShell() {
                     {id === "inbox" && pendingCount > 0 && (
                       <span
                         aria-hidden
-                        className="tnum absolute -right-2 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] font-bold text-white"
-                        style={{ background: "var(--expense)" }}
+                        className="tnum absolute -right-2 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-micro font-bold text-[var(--on-accent)]"
+                        style={{ background: "var(--danger)" }}
                       >
                         {pendingCount}
                       </span>
                     )}
                   </span>
-                  <span className="relative whitespace-nowrap text-[10px] font-semibold leading-tight">
+                  <span className="relative whitespace-nowrap text-caption font-semibold leading-tight">
                     {label}
                   </span>
                 </button>
@@ -320,7 +327,7 @@ function AppShell() {
             type="button"
             aria-label="搜索流水"
             onClick={() => setSearchOpen(true)}
-            className="glass press-scale flex h-[52px] w-[52px] shrink-0 items-center justify-center self-center rounded-full text-[var(--text)]"
+            className="glass press-scale flex h-[52px] min-h-11 w-[52px] shrink-0 items-center justify-center self-center rounded-full text-[var(--label)]"
           >
             <Search size={24} aria-hidden />
           </button>

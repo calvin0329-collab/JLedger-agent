@@ -1,7 +1,9 @@
-// 收件箱 (spec 02): pending transactions as receipt cards — the first one
-// expanded by default — with per-line-item subcategory editing, an
-// approve-all pass with second confirmation, and a 已放行 segment where an
-// approval can be undone. Pending rows count in no statistic anywhere.
+// 收件箱 (design-spec §6.2): pending transactions as receipt cards —
+// the first expanded, the rest collapsed rows — 2:1 改分类/放行入账
+// buttons, delete via left-swipe or the card's … menu, approve-all
+// at the list bottom behind an action sheet (mismatched and
+// proposal rows never take part), and a 5-second undo toast after
+// each approval. Pending rows count in no statistic anywhere.
 
 import {
   useEffect,
@@ -19,10 +21,10 @@ import {
 } from "@tanstack/react-query";
 import {
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Pencil,
+  Ellipsis,
+  Trash2,
 } from "lucide-react";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
@@ -33,7 +35,6 @@ import {
   TAX_SUBCATEGORY,
   categoryLabel,
   findRefundPairs,
-  fmtMoney,
   groupLineItems,
   lineItemMeta,
   splitLabel,
@@ -50,6 +51,8 @@ import {
   CategoryChipSelect,
   CategoryIcon,
   ErrorNote,
+  Money,
+  BottomSheet,
   Segmented,
   SubcategoryPicker,
   type Tx,
@@ -63,7 +66,7 @@ function dateLine(tx: Tx): string {
   const [, m = "", d = ""] = tx.date.split("-");
   const base = `${Number.parseInt(m, 10)}月${Number.parseInt(d, 10)}日`;
   const parts = [tx.time ? `${base} ${tx.time}` : base];
-  if (tx.lineItems.length > 0) parts.push(`${tx.lineItems.length} 件`);
+  if (tx.lineItems.length > 0) parts.push(`${tx.lineItems.length} 项`);
   return parts.join(" · ");
 }
 
@@ -92,6 +95,12 @@ function hasMismatch(tx: Tx): boolean {
     tx.lineItems.length > 0 &&
     tx.lineItems.reduce((sum, i) => sum + i.amountCents, 0) !== tx.amountCents
   );
+}
+
+/** Rows approve-all must skip (§6.2): detail mismatch or a riding
+ * new-category/subcategory proposal — those need eyes on them. */
+function needsReview(tx: Tx): boolean {
+  return hasMismatch(tx) || Boolean(tx.proposedCategory || tx.proposedSubcategory);
 }
 
 /** Optimistic inbox actions (approve / swipe-approve / delete / undo /
@@ -193,8 +202,8 @@ function restorePendingPatch(
 
 const SWIPE_THRESHOLD = 72;
 
-/** Swipe actions for an inbox row: right = 放行入账 (green, check),
- * left = 改分类 (blue, pencil). The action layer is revealed as the
+/** Swipe actions for an inbox row: right = 放行入账 (accent, check),
+ * left = 删除 (danger, trash). The action layer is revealed as the
  * row follows the finger and only fires past a clear threshold, so a
  * casual touch or a vertical scroll never triggers it. Gestures that
  * start on a select/input are left alone, and the click that ends a
@@ -285,14 +294,14 @@ function Swipeable({
           background:
             dx > 0
               ? rightDisabled
-                ? "var(--tertiary)"
-                : "var(--positive)"
-              : "var(--accent)",
+                ? "var(--label-3)"
+                : "var(--accent)"
+              : "var(--danger)",
           opacity: dx === 0 ? 0 : 1,
         }}
       >
         <span
-          className="flex items-center gap-1.5 font-semibold text-white"
+          className="flex items-center gap-1.5 text-body font-semibold text-[var(--on-accent)]"
           style={{
             opacity: dx > 0 ? Math.min(1, dx / SWIPE_THRESHOLD) : 0,
             transform: rightArmed ? "scale(1.12)" : "scale(1)",
@@ -303,15 +312,15 @@ function Swipeable({
           {rightDisabled ? "明细对不平" : "放行入账"}
         </span>
         <span
-          className="flex items-center gap-1.5 font-semibold text-white"
+          className="flex items-center gap-1.5 text-body font-semibold text-[var(--on-accent)]"
           style={{
             opacity: dx < 0 ? Math.min(1, -dx / SWIPE_THRESHOLD) : 0,
             transform: leftArmed ? "scale(1.12)" : "scale(1)",
             transition: "transform 120ms ease",
           }}
         >
-          <Pencil size={18} aria-hidden />
-          改分类
+          <Trash2 size={18} aria-hidden />
+          删除
         </span>
       </div>
       <div
@@ -332,6 +341,7 @@ function InboxCard({
   onCollapse,
   onResolved,
   onActionError,
+  onApproved,
   startEditing = false,
 }: {
   tx: Tx;
@@ -343,6 +353,8 @@ function InboxCard({
    * server answers, this card has already left the list (optimistic
    * removal), so a card-local error would never be seen. */
   onActionError?: (message: string) => void;
+  /** Fired as approval starts, for the undo toast. */
+  onApproved?: (tx: Tx) => void;
   startEditing?: boolean;
 }) {
   const queryClient = useQueryClient();
@@ -354,6 +366,25 @@ function InboxCard({
   const [note, setNote] = useState(tx.note);
   const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
 
   // Category / subcategory / note edits are optimistic, mirroring the
   // server's side effects (a category change drops the old line items
@@ -379,11 +410,21 @@ function InboxCard({
           patch.suggestionNote = "";
         }
       }
-      if (args.subcategory !== undefined && tx.lineItems.length === 0) {
+      if (
+        args.subcategory !== undefined &&
+        (tx.lineItems.length === 0 || tx.category === "Dining")
+      ) {
         // With line items the server derives the row subcategory from
         // the items and ignores a row-level pick, so patching it here
-        // would bounce back on the settle refetch.
+        // would bounce back on the settle refetch. Dining is the
+        // exception: picking a meal unifies the whole receipt.
         patch.subcategory = args.subcategory;
+        if (tx.category === "Dining" && tx.lineItems.length > 0) {
+          patch.lineItems = tx.lineItems.map((i) => ({
+            ...i,
+            subcategory: args.subcategory ?? "",
+          }));
+        }
         if (args.subcategory !== tx.subcategory) {
           patch.proposedCategory = null;
           patch.proposedSubcategory = null;
@@ -436,6 +477,7 @@ function InboxCard({
       const previous = await snapshotList<PendingTx>(queryClient, "pending");
       removeFromList(queryClient, "pending", new Set([tx.id]));
       onResolved?.(tx.id);
+      onApproved?.(tx);
       return { previous };
     },
     onError: (e, _args, context) => {
@@ -497,36 +539,77 @@ function InboxCard({
 
   return (
     <article className="card p-4" aria-label={`待核实 ${tx.merchant || tx.category}`}>
-      <button
-        type="button"
-        onClick={onCollapse}
-        aria-label={`收起 ${tx.merchant || tx.category}`}
-        className="flex w-full items-start gap-3 text-left"
-      >
-        <CategoryIcon category={tx.category} size={40} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[17px] font-semibold text-[var(--text)]">
-            {tx.merchant || labelFor(tx.category)}
-          </span>
-          <span className="mt-0.5 block truncate text-sm text-[var(--dim)]">
-            {dateLine(tx)}
-          </span>
-          {tx.note && (
-            <span className="mt-0.5 block truncate text-[13px] text-[var(--dim)]">
-              {tx.note}
-            </span>
-          )}
-        </span>
-        <span
-          className="tnum shrink-0 text-xl font-bold"
-          style={{
-            color: tx.type === "income" ? "var(--income)" : "var(--text)",
-          }}
+      <div className="flex items-start gap-3">
+        <button
+          type="button"
+          onClick={onCollapse}
+          aria-label={`收起 ${tx.merchant || tx.category}`}
+          className="flex min-h-11 min-w-0 flex-1 items-start gap-3 text-left"
         >
-          {tx.type === "income" && tx.amountCents > 0 ? "+" : ""}
-          {fmtMoney(tx.amountCents)}
-        </span>
-      </button>
+          <CategoryIcon category={tx.category} size={40} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-body font-semibold text-[var(--label)]">
+              {tx.merchant || labelFor(tx.category)}
+            </span>
+            <span className="mt-0.5 block truncate text-callout text-[var(--label-2)]">
+              {dateLine(tx)}
+            </span>
+            {tx.note && (
+              <span className="mt-0.5 block truncate text-footnote text-[var(--label-2)]">
+                {tx.note}
+              </span>
+            )}
+          </span>
+          <Money
+            cents={tx.amountCents}
+            tier="title"
+            tone={tx.type === "income" ? "income" : "expense"}
+          />
+        </button>
+        <div className="relative shrink-0" ref={menuRef}>
+          <button
+            type="button"
+            aria-label={`更多操作 ${tx.merchant || tx.id}`}
+            aria-expanded={menuOpen}
+            aria-haspopup="menu"
+            onClick={() => setMenuOpen((v) => !v)}
+            className="press-scale flex h-11 w-11 items-center justify-center rounded-full text-[var(--label-2)]"
+          >
+            <Ellipsis size={22} aria-hidden />
+          </button>
+          {menuOpen && (
+            <div
+              role="menu"
+              aria-label="卡片操作"
+              className="glass absolute right-0 top-full z-30 mt-1 w-44 overflow-hidden rounded-[var(--r-card)] p-1.5"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setEditing(true);
+                }}
+                className="press-row min-h-11 w-full rounded-2xl px-3.5 py-2.5 text-left text-callout text-[var(--label)]"
+              >
+                改分类
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setConfirmingDelete(true);
+                }}
+                className="press-row min-h-11 w-full rounded-2xl px-3.5 py-2.5 text-left text-callout"
+                style={{ color: "var(--danger-text)" }}
+              >
+                删除
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <CategoryChipSelect
@@ -546,7 +629,7 @@ function InboxCard({
         />
         {tx.proposedCategory && (
           <span
-            className="inline-flex items-center rounded-full px-3 py-1.5 text-sm font-medium"
+            className="inline-flex items-center rounded-full px-3 py-1.5 text-callout font-medium"
             style={{ background: "var(--accent)", color: "var(--on-accent)" }}
             title="放行入账时会一并新建这个大类；改分类或删除这笔则不建"
           >
@@ -556,7 +639,7 @@ function InboxCard({
         )}
         {!tx.proposedCategory && tx.proposedSubcategory && (
           <span
-            className="inline-flex items-center rounded-full px-3 py-1.5 text-sm font-medium"
+            className="inline-flex items-center rounded-full px-3 py-1.5 text-callout font-medium"
             style={{ background: "var(--accent)", color: "var(--on-accent)" }}
             title="放行入账时会一并新建这个小类；改分类或删除这笔则不建"
           >
@@ -565,8 +648,8 @@ function InboxCard({
         )}
         {tx.suggestionConfidence === "low" && (
           <span
-            className="inline-flex items-center rounded-full px-3 py-1.5 text-sm font-medium"
-            style={{ background: "var(--warn-soft)", color: "var(--warn-text)" }}
+            className="inline-flex items-center rounded-full px-3 py-1.5 text-callout font-medium"
+            style={{ background: "var(--status-pending-bg)", color: "var(--status-pending-text)" }}
           >
             待确认
           </span>
@@ -574,7 +657,7 @@ function InboxCard({
       </div>
 
       {tx.suggestionNote && (
-        <p className="mt-2 text-[13px] leading-snug text-[var(--dim)]">
+        <p className="mt-2 text-footnote leading-snug text-[var(--label-2)]">
           {cleanSuggestionNote(tx.suggestionNote)}
           {tx.proposedCategory || tx.proposedSubcategory
             ? "。点「放行入账」= 一并批准新分类；改分类或删除 = 不建。"
@@ -588,14 +671,14 @@ function InboxCard({
           {groups.map((group) => (
             <div
               key={group.subcategory}
-              className="border-b border-[var(--border)] py-2 last:border-b-0"
+              className="border-b border-[var(--separator)] py-2 last:border-b-0"
             >
               <div className="flex items-baseline justify-between gap-3">
-                <p className="text-sm font-medium text-[var(--dim)]">
+                <p className="text-callout font-medium text-[var(--label-2)]">
                   {group.subcategory}
                 </p>
-                <p className="tnum text-sm text-[var(--dim)]">
-                  {fmtMoney(group.subtotal)}
+                <p className="tnum text-callout text-[var(--label-2)]">
+                  <Money cents={group.subtotal} />
                 </p>
               </div>
               <ul className="mt-1">
@@ -607,15 +690,15 @@ function InboxCard({
                       key={index}
                       className="flex items-center justify-between gap-3 py-1 pl-3"
                     >
-                      <span className="min-w-0 text-[15px] text-[var(--text)]">
+                      <span className="min-w-0 text-callout text-[var(--label)]">
                         {item.name}
                         {meta && (
-                          <span className="ml-1 text-sm text-[var(--dim)]">
+                          <span className="ml-1 text-callout text-[var(--label-2)]">
                             {meta}
                           </span>
                         )}
                       </span>
-                      {editing ? (
+                      {editing && tx.category !== "Dining" ? (
                         <span className="flex shrink-0 items-center gap-2">
                           <select
                             aria-label={`明细小类 ${item.name}`}
@@ -623,22 +706,26 @@ function InboxCard({
                             onChange={(e) =>
                               changeItemSubcategory(index, e.target.value)
                             }
-                            className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-1.5 py-1 text-sm text-[var(--text)]"
+                            className="min-h-11 rounded-lg border border-[var(--separator)] bg-[var(--surface)] px-1.5 py-1 text-callout text-[var(--label)]"
                           >
                             <option value="">待细分</option>
-                            {subOptions.map((s) => (
+                            {(item.subcategory !== "" &&
+                            !subOptions.includes(item.subcategory)
+                              ? [item.subcategory, ...subOptions]
+                              : subOptions
+                            ).map((s) => (
                               <option key={s} value={s}>
                                 {s}
                               </option>
                             ))}
                           </select>
-                          <span className="tnum text-[15px] text-[var(--text)]">
-                            {fmtMoney(item.amountCents)}
+                          <span className="tnum text-callout text-[var(--label)]">
+                            <Money cents={item.amountCents} />
                           </span>
                         </span>
                       ) : (
-                        <span className="tnum shrink-0 text-[15px] text-[var(--text)]">
-                          {fmtMoney(item.amountCents)}
+                        <span className="tnum shrink-0 text-callout text-[var(--label)]">
+                          <Money cents={item.amountCents} />
                         </span>
                       )}
                     </li>
@@ -660,14 +747,15 @@ function InboxCard({
           onBlur={() => {
             if (note !== tx.note) update.mutate({ id: tx.id, note });
           }}
-          className="mt-3 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[15px] text-[var(--text)]"
+          className="mt-3 min-h-11 w-full rounded-[var(--r-inset)] border border-[var(--separator)] bg-[var(--surface)] px-3 py-2 text-callout text-[var(--label)]"
         />
       )}
 
       {mismatch && (
-        <p role="alert" className="mt-3 text-sm" style={{ color: "var(--danger-text)" }}>
-          明细合计 {fmtMoney(itemsSum)}，与总额 {fmtMoney(tx.amountCents)} 差{" "}
-          {fmtMoney(Math.abs(itemsSum - tx.amountCents))}，对平后才能放行。
+        <p role="alert" className="mt-3 text-callout" style={{ color: "var(--danger-text)" }}>
+          明细合计 <Money cents={itemsSum} tone="negative" />，与总额差{" "}
+          <Money cents={Math.abs(itemsSum - tx.amountCents)} tone="negative" />
+          ，对平后才能放行
         </p>
       )}
       <ErrorNote message={error} />
@@ -677,8 +765,8 @@ function InboxCard({
           type="button"
           aria-expanded={editing}
           onClick={() => setEditing((v) => !v)}
-          className="press-scale rounded-full px-5 py-2.5 font-medium text-[var(--text)]"
-          style={{ background: "var(--surface-alt)" }}
+          className="press-scale h-[50px] flex-1 rounded-full text-body font-medium text-[var(--label)]"
+          style={{ background: "var(--surface-2)" }}
         >
           改分类
         </button>
@@ -686,40 +774,32 @@ function InboxCard({
           type="button"
           disabled={mismatch || approve.isPending}
           onClick={() => approve.mutate()}
-          className="press-scale flex-1 rounded-full bg-[var(--accent)] px-5 py-2.5 font-semibold text-[var(--on-accent)] disabled:opacity-40"
+          className="press-scale h-[50px] flex-[2] rounded-full bg-[var(--accent)] text-body font-semibold text-[var(--on-accent)] disabled:opacity-40"
         >
           放行入账
         </button>
-        {confirmingDelete ? (
-          <span className="flex items-center gap-1">
-            <button
-              type="button"
-              disabled={reject.isPending}
-              onClick={() => reject.mutate()}
-              className="rounded-full px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
-              style={{ background: "var(--expense)" }}
-            >
-              确认删除
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmingDelete(false)}
-              className="px-1 text-sm text-[var(--dim)]"
-            >
-              取消
-            </button>
-          </span>
-        ) : (
+      </div>
+      {confirmingDelete && (
+        <div className="mt-2 flex items-center gap-2">
           <button
             type="button"
-            aria-label={`删除待核实 ${tx.merchant || tx.id}`}
-            onClick={() => setConfirmingDelete(true)}
-            className="px-2 py-2 text-sm text-[var(--dim)]"
+            disabled={reject.isPending}
+            onClick={() => reject.mutate()}
+            className="press-scale min-h-11 flex-1 rounded-full px-4 py-2 text-callout font-semibold text-[var(--on-accent)] disabled:opacity-50"
+            style={{ background: "var(--danger)" }}
           >
-            删除
+            确认删除
           </button>
-        )}
-      </div>
+          <button
+            type="button"
+            onClick={() => setConfirmingDelete(false)}
+            className="press-scale min-h-11 rounded-full px-4 py-2 text-callout font-medium text-[var(--label)]"
+            style={{ background: "var(--surface-2)" }}
+          >
+            取消
+          </button>
+        </div>
+      )}
     </article>
   );
 }
@@ -760,14 +840,14 @@ function CollapsedRow({
       type="button"
       onClick={onExpand}
       aria-label={`展开待核实 ${tx.merchant || tx.category}`}
-      className="press-row flex w-full items-center gap-3 px-4 py-3 text-left"
+      className="press-row flex min-h-11 w-full items-center gap-3 px-4 py-3 text-left"
     >
       <CategoryIcon category={tx.category} size={40} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[15px] font-medium text-[var(--text)]">
+        <span className="block truncate text-body font-medium text-[var(--label)]">
           {tx.merchant || labelFor(tx.category)}
         </span>
-        <span className="mt-0.5 block truncate text-[13px] text-[var(--dim)]">
+        <span className="mt-0.5 block truncate text-footnote text-[var(--label-2)]">
           {Number.parseInt(m, 10)}/{Number.parseInt(d, 10)} ·{" "}
           {labelFor(tx.category)}
           {detailText && <> · {detailText}</>}
@@ -775,7 +855,7 @@ function CollapsedRow({
             <span
               style={{
                 color: tx.suggestionConfidence === "low" && !tx.proposedCategory && !tx.proposedSubcategory
-                  ? "var(--warn-text)"
+                  ? "var(--status-pending-text)"
                   : "var(--accent)",
               }}
             >
@@ -784,14 +864,12 @@ function CollapsedRow({
           )}
         </span>
         {tx.note && (
-          <span className="mt-0.5 block truncate text-[13px] text-[var(--dim)]">
+          <span className="mt-0.5 block truncate text-footnote text-[var(--label-2)]">
             {tx.note}
           </span>
         )}
       </span>
-      <span className="tnum shrink-0 text-[17px] font-semibold text-[var(--text)]">
-        {fmtMoney(tx.amountCents)}
-      </span>
+      <Money cents={tx.amountCents} tier="row" tone={tx.type === "income" ? "income" : "expense"} />
     </button>
   );
 }
@@ -805,12 +883,14 @@ function RefundPairCard({
   onToggle,
   onResolved,
   onActionError,
+  onApproved,
 }: {
   pair: RefundPair<Tx>;
   expanded: boolean;
   onToggle: () => void;
   onResolved?: (ids: number[]) => void;
   onActionError?: (message: string) => void;
+  onApproved?: (txs: Tx[]) => void;
 }) {
   const queryClient = useQueryClient();
   const { labelFor } = useTaxonomy();
@@ -826,6 +906,7 @@ function RefundPairCard({
       const previous = await snapshotList<PendingTx>(queryClient, "pending");
       removeFromList(queryClient, "pending", ids);
       onResolved?.([...ids]);
+      onApproved?.([pair.positive, pair.negative]);
       return { previous, ids };
     },
     onError: (e, _args, context) => {
@@ -861,37 +942,37 @@ function RefundPairCard({
           onClick={onToggle}
           aria-expanded={expanded}
           aria-label={`${expanded ? "收起" : "展开"}已全额退款 ${title}`}
-          className="flex w-full items-start gap-3 text-left"
+          className="flex min-h-11 w-full items-start gap-3 text-left"
         >
           <CategoryIcon category={pair.positive.category} size={40} />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[17px] font-semibold text-[var(--dim)]">
+            <span className="block truncate text-body font-semibold text-[var(--label-2)]">
               {title}
             </span>
-            <span className="mt-0.5 block truncate text-sm text-[var(--dim)]">
+            <span className="mt-0.5 block truncate text-callout text-[var(--label-2)]">
               {pair.positive.merchant} · {labelFor(pair.positive.category)}
               {pair.positive.subcategory
                 ? ` · ${pair.positive.subcategory}`
                 : ""}
             </span>
-            <span className="tnum mt-0.5 block truncate text-[13px] text-[var(--dim)]">
+            <span className="tnum mt-0.5 block truncate text-footnote text-[var(--label-2)]">
               {shortDate(pair.positive.date)} 支出{" "}
-              {fmtMoney(pair.positive.amountCents)} ·{" "}
+              <Money cents={pair.positive.amountCents} /> ·{" "}
               {shortDate(pair.negative.date)} 退款{" "}
-              {fmtMoney(pair.negative.amountCents)}
+              <Money cents={pair.negative.amountCents} />
             </span>
           </span>
           <span className="shrink-0 text-right">
             <span
-              className="inline-block rounded-full px-2.5 py-1 text-xs font-semibold"
+              className="inline-block rounded-full px-2.5 py-1 text-caption font-semibold"
               style={{
-                background: "var(--surface-alt)",
-                color: "var(--dim)",
+                background: "var(--surface-2)",
+                color: "var(--label-2)",
               }}
             >
               已全额退款 · 净额 $0
             </span>
-            <span aria-hidden className="mt-1 flex justify-end text-[var(--dim)]">
+            <span aria-hidden className="mt-1 flex justify-end text-[var(--label-2)]">
               {expanded ? (
                 <ChevronDown size={16} aria-hidden />
               ) : (
@@ -906,11 +987,11 @@ function RefundPairCard({
               type="button"
               disabled={approveBoth.isPending}
               onClick={() => approveBoth.mutate()}
-              className="press-scale flex-1 rounded-full bg-[var(--accent)] px-5 py-2.5 font-semibold text-[var(--on-accent)] disabled:opacity-50"
+              className="press-scale h-[50px] flex-1 rounded-full bg-[var(--accent)] px-5 py-2.5 text-body font-semibold text-[var(--on-accent)] disabled:opacity-50"
             >
               放行两笔
             </button>
-            <span className="text-[13px] text-[var(--dim)]">
+            <span className="text-footnote text-[var(--label-2)]">
               退款记负支出，不记收入
             </span>
           </div>
@@ -924,12 +1005,14 @@ function RefundPairCard({
             onCollapse={onToggle}
             onResolved={(id) => onResolved?.([id])}
             onActionError={onActionError}
+            onApproved={(tx) => onApproved?.([tx])}
           />
           <InboxCard
             tx={pair.negative}
             onCollapse={onToggle}
             onResolved={(id) => onResolved?.([id])}
             onActionError={onActionError}
+            onApproved={(tx) => onApproved?.([tx])}
           />
         </>
       )}
@@ -975,8 +1058,8 @@ function TidyProposals({ pendingIds }: { pendingIds: Set<number> }) {
 
   return (
     <section aria-label="分类整理" className="mt-6">
-      <h2 className="px-1 text-xl font-bold text-[var(--text)]">分类整理</h2>
-      <p className="mt-1 px-1 text-[13px] text-[var(--dim)]">
+      <h2 className="px-1 text-title-2 font-bold text-[var(--label)]">分类整理</h2>
+      <p className="mt-1 px-1 text-footnote text-[var(--label-2)]">
         它定期整理出来的建议，逐条批准或拒绝就行；不批准不会动你的账。
       </p>
       <div className="card mt-3 overflow-hidden">
@@ -985,7 +1068,7 @@ function TidyProposals({ pendingIds }: { pendingIds: Set<number> }) {
             <li key={p.id} className="press-row px-4 py-3">
               <div className="flex items-start gap-3">
                 <span
-                  className="mt-0.5 shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold"
+                  className="mt-0.5 shrink-0 rounded-full px-2.5 py-1 text-caption font-semibold"
                   style={{
                     background: "var(--accent-soft)",
                     color: "var(--accent)",
@@ -993,7 +1076,7 @@ function TidyProposals({ pendingIds }: { pendingIds: Set<number> }) {
                 >
                   {PROPOSAL_KIND_LABELS[p.kind] ?? p.kind}
                 </span>
-                <p className="min-w-0 flex-1 text-sm leading-snug text-[var(--text)]">
+                <p className="min-w-0 flex-1 text-callout leading-snug text-[var(--label)]">
                   {p.reason}
                 </p>
               </div>
@@ -1003,7 +1086,7 @@ function TidyProposals({ pendingIds }: { pendingIds: Set<number> }) {
                   disabled={approve.isPending || reject.isPending}
                   onClick={() => approve.mutate(p.id)}
                   aria-label={`批准建议：${p.reason}`}
-                  className="press-scale rounded-full bg-[var(--accent)] px-4 py-1.5 text-sm font-semibold text-[var(--on-accent)] disabled:opacity-50"
+                  className="press-scale min-h-11 rounded-full bg-[var(--accent)] px-4 py-1.5 text-callout font-semibold text-[var(--on-accent)] disabled:opacity-50"
                 >
                   批准
                 </button>
@@ -1012,8 +1095,8 @@ function TidyProposals({ pendingIds }: { pendingIds: Set<number> }) {
                   disabled={approve.isPending || reject.isPending}
                   onClick={() => reject.mutate(p.id)}
                   aria-label={`拒绝建议：${p.reason}`}
-                  className="press-scale rounded-full px-4 py-1.5 text-sm text-[var(--text)] disabled:opacity-50"
-                  style={{ background: "var(--surface-alt)" }}
+                  className="press-scale min-h-11 rounded-full px-4 py-1.5 text-callout text-[var(--label)] disabled:opacity-50"
+                  style={{ background: "var(--surface-2)" }}
                 >
                   拒绝
                 </button>
@@ -1040,6 +1123,20 @@ export function InboxTab() {
   const [expandedPairKey, setExpandedPairKey] = useState<string | null>(null);
   const [confirmingAll, setConfirmingAll] = useState(false);
   const [allResult, setAllResult] = useState<string | null>(null);
+  // Undo toast (§6.2): the just-approved rows, held for 5 seconds.
+  const [toast, setToast] = useState<Tx[] | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  function showToast(txs: Tx[]) {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setToast(txs);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 5000);
+  }
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    },
+    [],
+  );
 
   const pending = useQuery({
     queryKey: ["pending"],
@@ -1091,6 +1188,42 @@ export function InboxTab() {
     },
     onSettled: () => settleInbox(queryClient, invalidateTx),
   });
+  // Toast undo: approved rows return to 待核实 at once (approximate
+  // position by id until the settle refetch restores exact order).
+  const undoApprove = useMutation({
+    mutationKey: [...INBOX_ACTION_KEY],
+    mutationFn: async (txs: Tx[]) => {
+      for (const tx of txs) await api.unapproveTransaction({ id: tx.id });
+    },
+    onMutate: async (txs) => {
+      setToast(null);
+      const previous = await snapshotList<PendingTx>(queryClient, "pending");
+      queryClient.setQueryData<PendingData>(["pending"], (old) => {
+        if (!old) return old;
+        const present = new Set(old.items.map((t) => t.id));
+        const items = [...old.items];
+        for (const tx of txs) {
+          if (present.has(tx.id)) continue;
+          const at = items.findIndex((t) => t.id < tx.id);
+          items.splice(at === -1 ? items.length : at, 0, tx as PendingTx);
+        }
+        return { items };
+      });
+      if (txs[0]) setExpandedId(txs[0].id);
+      return { previous, ids: new Set(txs.map((t) => t.id)) };
+    },
+    onError: (e, _txs, context) => {
+      if (context) {
+        removeFromList(queryClient, "pending", context.ids);
+      }
+      setAllResult(
+        e instanceof Error
+          ? `撤销失败：${e.message}（已恢复）`
+          : "撤销失败，已恢复，请重试",
+      );
+    },
+    onSettled: () => settleInbox(queryClient, invalidateTx),
+  });
   // Swipe-right approve: card leaves and the next expands at once.
   const swipeApprove = useMutation({
     mutationKey: [...INBOX_ACTION_KEY],
@@ -1101,8 +1234,10 @@ export function InboxTab() {
     onMutate: async (ids) => {
       setAllResult(null);
       const previous = await snapshotList<PendingTx>(queryClient, "pending");
+      const txs = (previous?.items ?? []).filter((t) => ids.includes(t.id));
       removeFromList(queryClient, "pending", new Set(ids));
       handleResolved(ids);
+      if (txs.length > 0) showToast(txs as Tx[]);
       return { previous, ids };
     },
     onError: (e, _ids, context) => {
@@ -1122,9 +1257,37 @@ export function InboxTab() {
     },
     onSettled: () => settleInbox(queryClient, invalidateTx),
   });
-  // Approve-all: every reconcilable card leaves at once; rows whose
-  // line items do not sum up stay (the server skips them too) and the
-  // result line reports them. A failure restores the removed cards.
+  // Swipe-left delete: card leaves at once; failure restores it.
+  const swipeDelete = useMutation({
+    mutationKey: [...INBOX_ACTION_KEY],
+    mutationFn: async (id: number) => await api.rejectTransaction({ id }),
+    onMutate: async (id) => {
+      setAllResult(null);
+      const previous = await snapshotList<PendingTx>(queryClient, "pending");
+      removeFromList(queryClient, "pending", new Set([id]));
+      handleResolved([id]);
+      return { previous, id };
+    },
+    onError: (e, _id, context) => {
+      if (context) {
+        restoreToList(
+          queryClient,
+          "pending",
+          context.previous,
+          new Set([context.id]),
+        );
+      }
+      setAllResult(
+        e instanceof Error
+          ? `删除失败：${e.message}（卡片已恢复）`
+          : "删除失败，卡片已恢复，请重试",
+      );
+    },
+    onSettled: () => settleInbox(queryClient, invalidateTx),
+  });
+  // Approve-all (§6.2): eligible cards leave at once; mismatched and
+  // proposal rows stay (the server skips them too). A failure
+  // restores the removed cards.
   const approveAll = useMutation({
     mutationKey: [...INBOX_ACTION_KEY],
     mutationFn: async () => await api.approveAllTransactions({}),
@@ -1133,7 +1296,7 @@ export function InboxTab() {
       const previous = await snapshotList<PendingTx>(queryClient, "pending");
       const ids = new Set(
         (previous?.items ?? [])
-          .filter((t) => !hasMismatch(t))
+          .filter((t) => !needsReview(t))
           .map((t) => t.id),
       );
       removeFromList(queryClient, "pending", ids);
@@ -1145,7 +1308,7 @@ export function InboxTab() {
     onSuccess: (r) => {
       setAllResult(
         r.skipped.length > 0
-          ? `已放行 ${r.approved} 笔；${r.skipped.length} 笔明细对不平被跳过：${r.skipped.map((s) => s.merchant || `#${s.id}`).join("、")}`
+          ? `已放行 ${r.approved} 笔；${r.skipped.length} 笔需要你看，留在列表里：${r.skipped.map((s) => s.merchant || `#${s.id}`).join("、")}`
           : `已放行全部 ${r.approved} 笔`,
       );
     },
@@ -1233,48 +1396,12 @@ export function InboxTab() {
     setExpandedId(next);
   }
 
+  const eligibleCount = items.filter((t) => !needsReview(t)).length;
+  const reviewCount = items.length - eligibleCount;
+
   return (
     <div>
-      <div className="flex items-end justify-between gap-3">
-        <h1 className="text-[34px] font-bold leading-tight text-[var(--text)]">
-          收件箱
-        </h1>
-        {items.length > 0 &&
-          (confirmingAll ? (
-            <span className="flex items-center gap-2 pb-1">
-              <span className="text-sm text-[var(--dim)]">
-                放行全部 {items.length} 笔？
-              </span>
-              <button
-                type="button"
-                disabled={approveAll.isPending}
-                onClick={() => approveAll.mutate()}
-                className="rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[var(--on-accent)] disabled:opacity-50"
-              >
-                确认放行
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmingAll(false)}
-                className="px-1 py-2 text-sm text-[var(--dim)]"
-              >
-                取消
-              </button>
-            </span>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setAllResult(null);
-                setConfirmingAll(true);
-              }}
-              className="glass press-scale mb-1 rounded-full px-5 py-2.5 font-semibold text-[var(--text)]"
-            >
-              全部放行
-            </button>
-          ))}
-      </div>
-
+      <h1 className="text-title-l font-bold text-[var(--label)]">收件箱</h1>
       <div className="mt-4">
         <Segmented
           label="收件箱分段"
@@ -1288,7 +1415,7 @@ export function InboxTab() {
       </div>
 
       {allResult && (
-        <p role="status" className="mt-3 text-sm text-[var(--dim)]">
+        <p role="status" className="mt-3 text-callout text-[var(--label-2)]">
           {allResult}
         </p>
       )}
@@ -1302,18 +1429,15 @@ export function InboxTab() {
             </>
           )}
           {pending.error && (
-            <p role="alert" className="text-sm" style={{ color: "var(--danger-text)" }}>
+            <p role="alert" className="text-callout" style={{ color: "var(--danger-text)" }}>
               收件箱加载失败，下拉或切换页面重试。
             </p>
           )}
           {pending.data && items.length === 0 && (
-            <div className="card flex flex-col items-center px-4 py-12 text-center">
-              <CheckCircle2 size={44} style={{ color: "var(--positive)" }} aria-hidden />
-              <p className="mt-3 text-lg font-semibold text-[var(--text)]">
+            <div className="card px-4 py-12 text-center">
+              <p className="flex items-center justify-center gap-2 text-callout text-[var(--label-2)]">
+                <Check size={18} aria-hidden />
                 全部核实完毕
-              </p>
-              <p className="mt-1 text-sm text-[var(--dim)]">
-                新记的账会先到这里，放行后才计入统计。
               </p>
             </div>
           )}
@@ -1344,14 +1468,12 @@ export function InboxTab() {
                       }
                       onResolved={handleResolved}
                       onActionError={setAllResult}
+                      onApproved={showToast}
                     />
                   </Swipeable>
                 );
               }
-              const swipeLeft = () => {
-                setExpandedId(tx.id);
-                setEditingIntentId(tx.id);
-              };
+              const swipeLeft = () => swipeDelete.mutate(tx.id);
               return (
                 <Swipeable
                   key={tx.id}
@@ -1369,6 +1491,7 @@ export function InboxTab() {
                       }}
                       onResolved={(id) => handleResolved([id])}
                       onActionError={setAllResult}
+                      onApproved={(approved) => showToast([approved])}
                     />
                   ) : (
                     <div className="card overflow-hidden">
@@ -1386,12 +1509,26 @@ export function InboxTab() {
             });
           })()}
           <TidyProposals pendingIds={new Set(items.map((t) => t.id))} />
+          {eligibleCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setAllResult(null);
+                setConfirmingAll(true);
+              }}
+              className="press-scale mx-auto flex min-h-11 items-center px-4 py-2 text-body font-semibold text-[var(--accent)]"
+            >
+              {reviewCount > 0
+                ? `放行其余 ${eligibleCount} 笔（${reviewCount} 笔需要你看）`
+                : `全部放行 ${eligibleCount} 笔`}
+            </button>
+          )}
         </div>
       ) : (
         <div className="mt-4">
           {posted.isPending && <div className="skeleton h-40 w-full" />}
           {posted.data && posted.data.items.length === 0 && (
-            <p className="mt-4 text-sm text-[var(--dim)]">
+            <p className="mt-4 text-callout text-[var(--label-2)]">
               还没有已放行的记录。
             </p>
           )}
@@ -1408,33 +1545,31 @@ export function InboxTab() {
                   >
                     <CategoryIcon category={tx.category} size={32} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[15px] font-medium text-[var(--text)]">
+                      <span className="block truncate text-body font-medium text-[var(--label)]">
                         {tx.merchant || labelFor(tx.category)}
                         {postedPairedIds.has(tx.id) && (
-                          <span className="ml-2 text-xs font-medium text-[var(--dim)]">
+                          <span className="ml-2 text-caption font-medium text-[var(--label-2)]">
                             已全额退款 · 净额 $0
                           </span>
                         )}
                       </span>
-                      <span className="mt-0.5 block truncate text-[13px] text-[var(--dim)]">
+                      <span className="mt-0.5 block truncate text-footnote text-[var(--label-2)]">
                         {tx.date.slice(5)} · {labelFor(tx.category)}
                         {tx.subcategory ? ` · ${tx.subcategory}` : ""}
                       </span>
                       {tx.note && (
-                        <span className="mt-0.5 block truncate text-[13px] text-[var(--dim)]">
+                        <span className="mt-0.5 block truncate text-footnote text-[var(--label-2)]">
                           {tx.note}
                         </span>
                       )}
                     </span>
-                    <span className="tnum shrink-0 text-[15px] font-semibold text-[var(--text)]">
-                      {fmtMoney(tx.amountCents)}
-                    </span>
+                    <Money cents={tx.amountCents} tier="row" tone={tx.type === "income" ? "income" : "expense"} />
                     <button
                       type="button"
                       aria-label={`撤回放行 ${tx.merchant || tx.id}`}
                       onClick={() => unapprove.mutate(tx.id)}
-                      className="press-scale shrink-0 rounded-full px-3 py-1.5 text-sm text-[var(--dim)]"
-                      style={{ background: "var(--surface-alt)" }}
+                      className="press-scale min-h-11 shrink-0 rounded-full px-3 py-1.5 text-callout text-[var(--label-2)]"
+                      style={{ background: "var(--surface-2)" }}
                     >
                       撤回
                     </button>
@@ -1443,9 +1578,70 @@ export function InboxTab() {
               </ul>
             </div>
           )}
-          <p className="mt-2 px-1 text-[13px] text-[var(--dim)]">
+          <p className="mt-2 px-1 text-footnote text-[var(--label-2)]">
             撤回后这笔回到待核实，不再计入统计。
           </p>
+        </div>
+      )}
+
+      {confirmingAll && (
+        <BottomSheet label="全部放行确认" onClose={() => setConfirmingAll(false)}>
+          <div className="px-4 pb-4">
+            <p className="text-center text-body font-semibold text-[var(--label)]">
+              放行 {eligibleCount} 笔？
+            </p>
+            {reviewCount > 0 && (
+              <p className="mt-1 text-center text-callout text-[var(--label-2)]">
+                {reviewCount} 笔需要你看，会留在列表里
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={approveAll.isPending}
+              onClick={() => approveAll.mutate()}
+              className="press-scale mt-4 min-h-11 w-full rounded-full bg-[var(--accent)] px-5 py-3 text-body font-semibold text-[var(--on-accent)] disabled:opacity-50"
+            >
+              放行 {eligibleCount} 笔
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmingAll(false)}
+              className="press-scale mt-2 min-h-11 w-full rounded-full px-5 py-3 text-body font-medium text-[var(--label)]"
+              style={{ background: "var(--surface-2)" }}
+            >
+              取消
+            </button>
+          </div>
+        </BottomSheet>
+      )}
+
+      {toast && toast.length > 0 && (
+        <div
+          role="status"
+          className="toast-enter fixed inset-x-0 z-30 px-4"
+          style={{
+            bottom:
+              "calc(76px + var(--twsa-safe-area-inset-bottom, 0px))",
+          }}
+        >
+          <div className="glass mx-auto flex w-full max-w-xl items-center gap-3 rounded-full py-2 pl-5 pr-2">
+            <span className="min-w-0 flex-1 truncate text-callout text-[var(--label)]">
+              已放行{" "}
+              {toast.length === 1
+                ? `${toast[0]?.merchant || labelFor(toast[0]?.category ?? "")} `
+                : `${toast.length} 笔 `}
+              <Money
+                cents={toast.reduce((sum, t) => sum + t.amountCents, 0)}
+              />
+            </span>
+            <button
+              type="button"
+              onClick={() => undoApprove.mutate(toast)}
+              className="press-scale min-h-11 shrink-0 rounded-full px-4 py-2 text-callout font-semibold text-[var(--accent)]"
+            >
+              撤销
+            </button>
+          </div>
         </div>
       )}
     </div>

@@ -90,9 +90,10 @@ const ICONS: Record<string, ComponentType<LucideProps>> = {
   sparkles: Sparkles,
 };
 
-/** Category tile: palette color at 18% opacity behind a glyph in the
- * full category color (Neon P1-8). `colorOverride` lets aggregate
- * charts fold rank 6+ into grey "其他". */
+/** Category tile (design-spec §3.3): solid category color with a
+ * white glyph — the only place category color lives; text and
+ * amounts stay uncolored. `colorOverride` is for grey aggregate
+ * rows only. Radius: 40px tile -> --r-tile, 32px -> --r-cell. */
 export function CategoryIcon({
   category,
   size = 32,
@@ -113,40 +114,60 @@ export function CategoryIcon({
       style={{
         width: size,
         height: size,
-        borderRadius: size * 0.28,
-        background: `color-mix(in srgb, ${color} 18%, transparent)`,
+        borderRadius: size >= 40 ? "var(--r-tile)" : "var(--r-cell)",
+        background: color,
       }}
     >
-      <Icon size={size * 0.55} color={color} strokeWidth={2} />
+      <Icon size={size * 0.55} color="var(--on-accent)" strokeWidth={2} />
     </span>
   );
 }
 
-/** KPI amount: tabular figures, the $ shrunk to 65% and the decimals
- * to 70%, both dimmed, so the integer part carries the headline. */
-export function KpiMoney({
+/** The one money component (design-spec §4): the whole string — sign,
+ * $, integer, decimals — at one size, weight and color, tabular
+ * figures, two decimals, never truncated. fmtMoney() remains only
+ * for aria labels and string building. */
+export function Money({
   cents,
-  prefix = "",
+  tier = "inline",
+  tone = "expense",
+  sign = "auto",
+  className = "",
 }: {
   cents: number;
-  prefix?: string;
+  tier?: "hero" | "kpi" | "title" | "row" | "inline";
+  tone?: "expense" | "income" | "negative" | "muted" | "on-brand";
+  sign?: "auto" | "always" | "never";
+  className?: string;
 }) {
-  const formatted = fmtMoney(cents);
-  const negative = formatted.startsWith("−");
-  const body = negative ? formatted.slice(1) : formatted;
-  const [dollars = "$0", decimals = "00"] = body.split(".");
-  const integer = dollars.startsWith("$") ? dollars.slice(1) : dollars;
+  const tierClass = {
+    hero: "text-hero font-bold",
+    kpi: "text-kpi font-bold",
+    title: "text-title-2 font-bold",
+    row: "text-body font-semibold",
+    inline: "font-semibold",
+  }[tier];
+  const color = {
+    expense: "var(--label)",
+    income: "var(--income)",
+    negative: "var(--danger-text)",
+    muted: "var(--label-3)",
+    "on-brand": "var(--on-accent)",
+  }[tone];
+  const text =
+    sign === "never"
+      ? fmtMoney(Math.abs(cents))
+      : sign === "always" && cents > 0
+        ? `+${fmtMoney(cents)}`
+        : tone === "income" && cents > 0 && sign === "auto"
+          ? `+${fmtMoney(cents)}`
+          : fmtMoney(cents);
   return (
-    <span className="tnum whitespace-nowrap">
-      {(prefix || negative) && (
-        <span style={{ fontSize: "0.65em", opacity: 0.65 }}>
-          {prefix}
-          {negative ? "−" : ""}
-        </span>
-      )}
-      <span style={{ fontSize: "0.65em", opacity: 0.65 }}>$</span>
-      {integer}
-      <span style={{ fontSize: "0.7em", opacity: 0.65 }}>.{decimals}</span>
+    <span
+      className={`tnum shrink-0 whitespace-nowrap ${tierClass} ${className}`}
+      style={{ color, letterSpacing: tier === "hero" || tier === "kpi" ? "-0.02em" : undefined }}
+    >
+      {text}
     </span>
   );
 }
@@ -156,17 +177,20 @@ export function Segmented<T extends string>({
   options,
   value,
   onChange,
+  variant,
 }: {
   label: string;
   options: { value: T; label: string }[];
   value: T;
   onChange: (v: T) => void;
+  /** Overview switches: 36px main / 28px micro (design-review spec). */
+  variant?: "main" | "micro";
 }) {
   return (
     <div
       role="tablist"
       aria-label={label}
-      className="segmented"
+      className={`segmented${variant ? ` segmented-${variant}` : ""}`}
       style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}
     >
       {options.map((o) => (
@@ -176,6 +200,7 @@ export function Segmented<T extends string>({
           role="tab"
           aria-selected={value === o.value}
           onClick={() => onChange(o.value)}
+          className={variant === "micro" ? "hit" : "min-h-11"}
         >
           {o.label}
         </button>
@@ -187,8 +212,8 @@ export function Segmented<T extends string>({
 export function PendingTag() {
   return (
     <span
-      className="ml-2 inline-block shrink-0 rounded-full px-2 py-0.5 align-middle text-xs font-medium"
-      style={{ background: "var(--warn-soft)", color: "var(--warn-text)" }}
+      className="ml-2 inline-block shrink-0 rounded-full px-2 py-0.5 align-middle text-caption font-medium"
+      style={{ background: "var(--status-pending-bg)", color: "var(--status-pending-text)" }}
     >
       待核实
     </span>
@@ -213,15 +238,15 @@ export function CategoryChipSelect({
     <span
       className="relative inline-flex items-center rounded-full"
       style={{
-        background: `color-mix(in srgb, ${meta.color} 18%, transparent)`,
+        background: `color-mix(in srgb, ${meta.color} 14%, transparent)`,
       }}
     >
       <select
         aria-label={ariaLabel}
         value={tx.category}
         onChange={(e) => onChange(e.target.value)}
-        className="cursor-pointer appearance-none rounded-full bg-transparent py-1.5 pl-3 pr-7 text-sm font-medium"
-        style={{ color: `color-mix(in srgb, ${meta.color} 72%, var(--text))` }}
+        className="min-h-11 cursor-pointer appearance-none rounded-full bg-transparent py-1.5 pl-3 pr-7 text-callout font-medium"
+        style={{ color: "var(--label)" }}
       >
         {!options.some((c) => c.name === tx.category) && (
           <option value={tx.category}>{tx.category}</option>
@@ -235,7 +260,7 @@ export function CategoryChipSelect({
       <ChevronDown
         size={14}
         aria-hidden
-        className="pointer-events-none absolute right-2.5 text-[var(--dim)]"
+        className="pointer-events-none absolute right-2.5 text-[var(--label-2)]"
       />
     </span>
   );
@@ -245,7 +270,13 @@ export function CategoryChipSelect({
  * is subdivided by its line items there is no single row subcategory to
  * pick — the grouped detail below the picker carries the split — so a
  * multi-subcategory receipt renders nothing here; a receipt whose items
- * all share one subcategory shows that subcategory as a plain chip. */
+ * all share one subcategory shows that subcategory as a plain chip.
+ * Dining is the exception: the subcategory is the meal for the whole
+ * receipt, so the meal picker always shows (picking a meal unifies
+ * every line, HST and tip included), even on a historical receipt
+ * still split by abolished kind buckets. A stored value that is no
+ * longer in the taxonomy （正餐/快餐/…) still displays as the current
+ * selection; it just cannot be newly chosen for another row. */
 export function SubcategoryPicker({
   tx,
   onChange,
@@ -261,32 +292,38 @@ export function SubcategoryPicker({
         .filter((s) => s !== "" && s !== TAX_SUBCATEGORY),
     ),
   ];
-  if (itemSubs.length >= 2) return null;
-  if (itemSubs.length === 1 && tx.subcategory === "") {
-    return (
-      <span
-        className="inline-flex items-center rounded-full px-3 py-1.5 text-sm"
-        style={{ background: "var(--surface-alt)", color: "var(--text)" }}
-      >
-        {itemSubs[0]}
-      </span>
-    );
+  if (tx.category !== "Dining") {
+    if (itemSubs.length >= 2) return null;
+    if (itemSubs.length === 1 && tx.subcategory === "") {
+      return (
+        <span
+          className="inline-flex min-h-11 items-center rounded-full px-3 py-1.5 text-callout"
+          style={{ background: "var(--surface-2)", color: "var(--label)" }}
+        >
+          {itemSubs[0]}
+        </span>
+      );
+    }
   }
   const subs = subsFor(tx.category);
   if (subs.length === 0) return null;
+  const options =
+    tx.subcategory !== "" && !subs.includes(tx.subcategory)
+      ? [tx.subcategory, ...subs]
+      : subs;
   return (
     <span
       className="relative inline-flex items-center rounded-full"
-      style={{ background: "var(--surface-alt)" }}
+      style={{ background: "var(--surface-2)" }}
     >
       <select
         aria-label={`小类 ${tx.merchant || tx.id}`}
         value={tx.subcategory}
         onChange={(e) => onChange(e.target.value)}
-        className="cursor-pointer appearance-none rounded-full bg-transparent py-1.5 pl-3 pr-7 text-sm text-[var(--text)]"
+        className="min-h-11 cursor-pointer appearance-none rounded-full bg-transparent py-1.5 pl-3 pr-7 text-callout text-[var(--label)]"
       >
         <option value="">待细分</option>
-        {subs.map((s) => (
+        {options.map((s) => (
           <option key={s} value={s}>
             {s}
           </option>
@@ -295,7 +332,7 @@ export function SubcategoryPicker({
       <ChevronDown
         size={14}
         aria-hidden
-        className="pointer-events-none absolute right-2.5 text-[var(--dim)]"
+        className="pointer-events-none absolute right-2.5 text-[var(--label-2)]"
       />
     </span>
   );
@@ -340,10 +377,10 @@ export function MonthCapsule({
         aria-expanded={open}
         aria-label={`选择月份，当前 ${monthTitle(month)}`}
         onClick={() => setOpen((v) => !v)}
-        className="glass press-scale flex items-center gap-1 rounded-full px-5 py-2.5 text-[17px] font-semibold text-[var(--text)]"
+        className="glass press-scale flex min-h-11 items-center gap-1 rounded-full px-5 py-2.5 text-body font-semibold text-[var(--label)]"
       >
         {monthTitle(month)}
-        <ChevronDown size={14} aria-hidden className="text-[var(--dim)]" />
+        <ChevronDown size={14} aria-hidden className="text-[var(--label-2)]" />
       </button>
       {open && (
         <div className="glass absolute left-0 top-full z-30 mt-2 w-52 rounded-[20px] p-2">
@@ -352,7 +389,7 @@ export function MonthCapsule({
               type="button"
               aria-label="上个月"
               onClick={() => onChange(shiftMonth(month, -1))}
-              className="press-scale rounded-full px-3 py-1 text-[var(--dim)]"
+              className="press-scale flex min-h-11 min-w-11 items-center justify-center rounded-full px-3 py-1 text-[var(--label-2)]"
             >
               <ChevronLeft size={18} aria-hidden />
             </button>
@@ -362,7 +399,7 @@ export function MonthCapsule({
                 onChange(now);
                 setOpen(false);
               }}
-              className="text-sm font-medium text-[var(--accent)]"
+              className="min-h-11 px-2 text-callout font-medium text-[var(--accent)]"
             >
               回到本月
             </button>
@@ -371,7 +408,7 @@ export function MonthCapsule({
               aria-label="下个月"
               disabled={month >= now}
               onClick={() => onChange(shiftMonth(month, 1))}
-              className="press-scale rounded-full px-3 py-1 text-[var(--dim)] disabled:opacity-30"
+              className="press-scale flex min-h-11 min-w-11 items-center justify-center rounded-full px-3 py-1 text-[var(--label-2)] disabled:opacity-30"
             >
               <ChevronRight size={18} aria-hidden />
             </button>
@@ -386,10 +423,10 @@ export function MonthCapsule({
                     onChange(m);
                     setOpen(false);
                   }}
-                  className={`press-row w-full rounded-xl px-3 py-2 text-left text-[15px] ${
+                  className={`press-row min-h-11 w-full rounded-xl px-3 py-2 text-left text-callout ${
                     m === month
                       ? "bg-[var(--accent-soft)] font-semibold text-[var(--accent)]"
-                      : "text-[var(--text)]"
+                      : "text-[var(--label)]"
                   }`}
                 >
                   {monthTitle(m)}
@@ -406,7 +443,7 @@ export function MonthCapsule({
 export function ErrorNote({ message }: { message: string | null }) {
   if (!message) return null;
   return (
-    <p role="alert" className="mt-2 flex items-start gap-1 text-sm" style={{ color: "var(--danger-text)" }}>
+    <p role="alert" className="mt-2 flex items-start gap-1 text-callout" style={{ color: "var(--danger-text)" }}>
       <CircleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
       <span>{message}</span>
     </p>
@@ -503,7 +540,7 @@ export function BottomSheet({
           tabIndex={-1}
           className="sheet-enter mb-4 flex flex-col bg-[var(--surface)] shadow-2xl outline-none"
           style={{
-            borderRadius: 20,
+            borderRadius: "var(--r-sheet)",
             maxHeight: maxHeight ?? "92dvh",
             transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
             transition: dragRef.current ? "none" : "transform 180ms ease",
@@ -512,7 +549,7 @@ export function BottomSheet({
         >
           <div
             aria-hidden
-            className="flex h-9 shrink-0 cursor-grab touch-none items-center justify-center active:cursor-grabbing"
+            className="flex h-11 shrink-0 cursor-grab touch-none items-center justify-center active:cursor-grabbing"
             onPointerDown={(e) => {
               dragRef.current = { startY: e.clientY, pointerId: e.pointerId };
               e.currentTarget.setPointerCapture(e.pointerId);
@@ -535,7 +572,7 @@ export function BottomSheet({
               setDragY(0);
             }}
           >
-            <span className="h-1 w-9 rounded-full bg-[var(--dim)]/40" />
+            <span className="h-1 w-9 rounded-full bg-[var(--label-2)]/40" />
           </div>
           <div className="flex min-h-0 flex-1 flex-col">{children}</div>
         </div>

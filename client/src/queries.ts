@@ -23,6 +23,7 @@ export function invalidateTx(queryClient: QueryClient): void {
     ["pending"],
     ["recentConfirmed"],
     ["overview"],
+    ["incomeTx"],
     ["flow"],
     ["merchantSummary"],
     ["categoryDetail"],
@@ -38,6 +39,7 @@ export function invalidateTxAdded(queryClient: QueryClient): void {
   invalidate(queryClient, [
     ["recentConfirmed"],
     ["overview"],
+    ["incomeTx"],
     ["flow"],
     ["merchantSummary"],
     ["categoryDetail"],
@@ -82,6 +84,7 @@ export function invalidateTaxonomy(queryClient: QueryClient): void {
     ["pending"],
     ["recentConfirmed"],
     ["overview"],
+    ["incomeTx"],
     ["flow"],
     ["merchantSummary"],
     ["categoryDetail"],

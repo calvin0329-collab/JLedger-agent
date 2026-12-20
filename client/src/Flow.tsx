@@ -1,8 +1,7 @@
-// 流水 (spec 04): the month's transactions grouped by day, pending rows
-// included and tagged (but excluded from day totals), with merchant /
-// line-item search and category + subcategory filter capsules. Tapping a
-// row expands the same inline editing the old list had (category,
-// subcategory, note, delete).
+// 流水 (design-spec §6.3): the month's transactions grouped by day,
+// pending rows included with a 待核实 text tag (excluded from day
+// totals), amounts via <Money tier="row">. Tapping a row expands
+// inline editing (category, subcategory, note, delete).
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -28,6 +27,8 @@ import {
   CategoryChipSelect,
   CategoryIcon,
   ErrorNote,
+  Money,
+  PendingTag,
   SubcategoryPicker,
   type Account,
   type Tx,
@@ -39,12 +40,6 @@ export type FlowPreset = {
   subcategory?: string;
   query?: string;
 };
-
-function amountText(tx: Tx): string {
-  if (tx.type === "expense") return fmtMoney(tx.amountCents);
-  if (tx.type === "income") return `+${fmtMoney(tx.amountCents)}`;
-  return fmtMoney(tx.amountCents);
-}
 
 function FlowRow({
   tx,
@@ -93,53 +88,39 @@ function FlowRow({
         aria-expanded={open}
         aria-label={`${open ? "收起" : "展开"}流水 ${tx.merchant || labelFor(tx.category)}`}
         onClick={() => setOpen((v) => !v)}
-        className="press-row flex w-full items-center gap-3 px-4 py-3 text-left"
+        className="press-row flex min-h-11 w-full items-center gap-3 px-4 py-3 text-left"
       >
         <CategoryIcon category={tx.category} size={40} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] font-medium text-[var(--text)]">
-            {tx.merchant || labelFor(tx.category)}
+          <span className="block truncate text-body font-medium text-[var(--label)]">
+            {tx.merchant || labelFor(tx.category)}{tx.status === "pending" && <PendingTag />}
             {refundPair && (
-              <span className="ml-2 text-xs font-medium text-[var(--dim)]">
+              <span className="ml-2 text-caption font-medium text-[var(--label-2)]">
                 已全额退款 · 净额 $0
               </span>
             )}
           </span>
-          <span className="mt-0.5 block truncate text-[13px] text-[var(--dim)]">
+          <span className="mt-0.5 block truncate text-footnote text-[var(--label-2)]">
             {detail}
             {account ? ` · ${account}` : ""}
           </span>
           {tx.note && (
-            <span className="mt-0.5 block truncate text-[13px] text-[var(--dim)]">
+            <span className="mt-0.5 block truncate text-footnote text-[var(--label-2)]">
               {tx.note}
             </span>
           )}
         </span>
-        <span className="flex shrink-0 items-center gap-1.5">
-          {tx.status === "pending" && (
-            <>
-              <span
-                aria-hidden
-                className="h-2 w-2 rounded-full"
-                style={{ background: "var(--warn)" }}
-              />
-              <span className="sr-only">待核实</span>
-            </>
-          )}
-          <span
-            className="tnum text-[17px] font-semibold"
-            style={{
-              color:
-                tx.type === "income"
-                  ? "var(--income)"
-                  : tx.type === "transfer"
-                    ? "var(--dim)"
-                    : "var(--text)",
-            }}
-          >
-            {amountText(tx)}
-          </span>
-        </span>
+        <Money
+          cents={tx.amountCents}
+          tier="row"
+          tone={
+            tx.type === "income"
+              ? "income"
+              : tx.type === "transfer"
+                ? "muted"
+                : "expense"
+          }
+        />
       </button>
       {open && (
         <div className="px-4 pb-3 pl-[68px]">
@@ -160,15 +141,15 @@ function FlowRow({
                 <button
                   type="button"
                   onClick={() => remove.mutate()}
-                  className="rounded-full px-3 py-1.5 text-sm font-medium text-white"
-                  style={{ background: "var(--expense)" }}
+                  className="min-h-11 rounded-full px-3 py-1.5 text-callout font-medium text-[var(--on-accent)]"
+                  style={{ background: "var(--danger)" }}
                 >
                   确认删除
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmingDelete(false)}
-                  className="px-1 text-sm text-[var(--dim)]"
+                  className="min-h-11 px-1 text-callout text-[var(--label-2)]"
                 >
                   取消
                 </button>
@@ -178,7 +159,7 @@ function FlowRow({
                 type="button"
                 aria-label={`删除流水 ${tx.merchant || tx.id}`}
                 onClick={() => setConfirmingDelete(true)}
-                className="px-2 py-1.5 text-sm text-[var(--dim)]"
+                className="min-h-11 px-2 py-1.5 text-callout text-[var(--label-2)]"
               >
                 删除
               </button>
@@ -193,21 +174,21 @@ function FlowRow({
             onBlur={() => {
               if (note !== tx.note) update.mutate({ id: tx.id, note });
             }}
-            className="mt-2 w-full rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-sm text-[var(--text)] placeholder:text-[var(--dim)] focus:border-[var(--border)] focus:bg-[var(--surface)]"
+            className="mt-2 min-h-11 w-full rounded-[var(--r-inset)] border border-transparent bg-transparent px-2 py-1.5 text-callout text-[var(--label)] placeholder:text-[var(--label-2)] focus:border-[var(--separator)] focus:bg-[var(--surface)]"
           />
           {tx.lineItems.length > 0 && (
-            <div className="mt-1 rounded-xl px-3 py-2" style={{ background: "var(--surface-alt)" }}>
+            <div className="mt-1 rounded-[var(--r-inset)] px-3 py-2" style={{ background: "var(--surface-2)" }}>
               {groupLineItems(tx.lineItems).map((group) => (
                 <div
                   key={group.subcategory}
-                  className="border-b border-[var(--border)] py-1.5 last:border-b-0"
+                  className="border-b border-[var(--separator)] py-1.5 last:border-b-0"
                 >
                   <div className="flex items-baseline justify-between gap-3">
-                    <p className="text-sm font-medium text-[var(--dim)]">
+                    <p className="text-callout font-medium text-[var(--label-2)]">
                       {group.subcategory}
                     </p>
-                    <p className="tnum text-sm text-[var(--dim)]">
-                      {fmtMoney(group.subtotal)}
+                    <p className="tnum text-callout text-[var(--label-2)]">
+                      <Money cents={group.subtotal} />
                     </p>
                   </div>
                   <ul className="mt-0.5 space-y-1">
@@ -216,18 +197,18 @@ function FlowRow({
                       return (
                         <li
                           key={tx.lineItems.indexOf(item)}
-                          className="flex items-baseline justify-between gap-3 text-sm"
+                          className="flex items-baseline justify-between gap-3 text-callout"
                         >
-                          <span className="min-w-0 text-[var(--text)]">
+                          <span className="min-w-0 text-[var(--label)]">
                             {item.name}
                             {meta && (
-                              <span className="ml-2 text-[13px] text-[var(--dim)]">
+                              <span className="ml-2 text-footnote text-[var(--label-2)]">
                                 {meta}
                               </span>
                             )}
                           </span>
-                          <span className="tnum shrink-0 text-[var(--text)]">
-                            {fmtMoney(item.amountCents)}
+                          <span className="tnum shrink-0 text-[var(--label)]">
+                            <Money cents={item.amountCents} />
                           </span>
                         </li>
                       );
@@ -330,8 +311,8 @@ export function FlowTab({
     : [];
 
   const chipCls = (active: boolean) =>
-    `rounded-full px-4 py-2 text-sm font-medium ${
-      active ? "text-[var(--accent)]" : "text-[var(--text)]"
+    `min-h-11 rounded-full px-4 py-2 text-callout font-medium ${
+      active ? "text-[var(--accent)]" : "text-[var(--label)]"
     }`;
   const chipStyle = (active: boolean) =>
     active
@@ -344,14 +325,14 @@ export function FlowTab({
   return (
     <div>
       <div className="flex items-start justify-between gap-3">
-        <h1 className="text-[34px] font-bold leading-tight text-[var(--text)]">
+        <h1 className="text-title-l font-bold leading-tight text-[var(--label)]">
           流水
         </h1>
         <button
           type="button"
           aria-label="记一笔"
           onClick={onAdd}
-          className="glass press-scale flex h-11 w-11 items-center justify-center rounded-full text-[var(--text)]"
+          className="glass press-scale flex h-11 w-11 items-center justify-center rounded-full text-[var(--label)]"
         >
           <Plus size={22} aria-hidden />
         </button>
@@ -359,10 +340,10 @@ export function FlowTab({
 
       {searchOpen && (
         <div
-          className="mt-4 flex items-center gap-2 rounded-2xl px-3"
-          style={{ background: "var(--surface-alt)" }}
+          className="mt-4 flex items-center gap-2 rounded-[var(--r-inset)] px-3"
+          style={{ background: "var(--surface-2)" }}
         >
-          <Search size={18} style={{ color: "var(--tertiary)" }} aria-hidden />
+          <Search size={18} style={{ color: "var(--label-3)" }} aria-hidden />
           <input
             ref={searchRef}
             aria-label="搜索商户或物品"
@@ -370,7 +351,7 @@ export function FlowTab({
             onChange={(e) => setSearch(e.target.value)}
             placeholder="搜索商户、物品"
             {...FIELDS.listFlow.query}
-            className="min-w-0 flex-1 bg-transparent py-2.5 text-[15px] text-[var(--text)] placeholder:text-[var(--tertiary)] focus:outline-none"
+            className="min-h-11 min-w-0 flex-1 bg-transparent py-2.5 text-callout text-[var(--label)] placeholder:text-[var(--label-3)] focus:outline-none"
           />
           <button
             type="button"
@@ -379,7 +360,7 @@ export function FlowTab({
               setSearch("");
               setSearchOpen(false);
             }}
-            className="px-1 text-sm font-medium text-[var(--accent)]"
+            className="min-h-11 px-1 text-callout font-medium text-[var(--accent)]"
           >
             取消
           </button>
@@ -422,7 +403,7 @@ export function FlowTab({
             type="button"
             aria-label={`清除商户筛选 ${search.trim()}`}
             onClick={() => setSearch("")}
-            className="flex shrink-0 items-center gap-1 rounded-full px-3 py-2 text-sm font-medium text-[var(--accent)]"
+            className="flex min-h-11 shrink-0 items-center gap-1 rounded-full px-3 py-2 text-callout font-medium text-[var(--accent)]"
             style={{ background: "var(--accent-soft)" }}
           >
             {search.trim()}
@@ -451,7 +432,7 @@ export function FlowTab({
             size={14}
             aria-hidden
             className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
-            style={{ color: categoryFilter !== "" ? "var(--accent)" : "var(--dim)" }}
+            style={{ color: categoryFilter !== "" ? "var(--accent)" : "var(--label-2)" }}
           />
         </span>
         {categoryFilter !== "" && (
@@ -462,7 +443,7 @@ export function FlowTab({
               setCategoryFilter("");
               setSubcategoryFilter("");
             }}
-            className="flex shrink-0 items-center gap-1 rounded-full px-3 py-2 text-sm font-medium text-[var(--accent)]"
+            className="flex min-h-11 shrink-0 items-center gap-1 rounded-full px-3 py-2 text-callout font-medium text-[var(--accent)]"
             style={{ background: "var(--accent-soft)" }}
           >
             <X size={14} aria-hidden />
@@ -490,7 +471,7 @@ export function FlowTab({
             size={14}
             aria-hidden
             className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
-            style={{ color: subcategoryFilter !== "" ? "var(--accent)" : "var(--dim)" }}
+            style={{ color: subcategoryFilter !== "" ? "var(--accent)" : "var(--label-2)" }}
           />
         </span>
         {subcategoryFilter !== "" && (
@@ -498,7 +479,7 @@ export function FlowTab({
             type="button"
             aria-label="清除小类筛选"
             onClick={() => setSubcategoryFilter("")}
-            className="flex shrink-0 items-center gap-1 rounded-full px-3 py-2 text-sm font-medium text-[var(--accent)]"
+            className="flex min-h-11 shrink-0 items-center gap-1 rounded-full px-3 py-2 text-callout font-medium text-[var(--accent)]"
             style={{ background: "var(--accent-soft)" }}
           >
             <X size={14} aria-hidden />
@@ -510,7 +491,7 @@ export function FlowTab({
             type="button"
             aria-label="清除日期筛选"
             onClick={() => setDateFilter(null)}
-            className="flex shrink-0 items-center gap-1 rounded-full px-3 py-2 text-sm font-medium text-[var(--accent)]"
+            className="flex min-h-11 shrink-0 items-center gap-1 rounded-full px-3 py-2 text-callout font-medium text-[var(--accent)]"
             style={{ background: "var(--accent-soft)" }}
           >
             {dateFilter.slice(5)} 当天
@@ -522,10 +503,10 @@ export function FlowTab({
       {merchantSummary.data && merchantSummary.data.merchants.length > 0 && (
         <section aria-label="商户汇总" className="mt-5">
           <div className="flex items-baseline justify-between gap-3 px-1">
-            <h2 className="text-[17px] font-semibold text-[var(--text)]">
+            <h2 className="text-body font-semibold text-[var(--label)]">
               商户汇总
             </h2>
-            <p className="text-[13px] text-[var(--dim)]">点卡按商户筛选</p>
+            <p className="text-footnote text-[var(--label-2)]">点卡按商户筛选</p>
           </div>
           <div className="no-scrollbar -mx-4 mt-2.5 flex snap-x gap-2.5 overflow-x-auto scroll-pl-4 px-4 pb-1">
             {merchantSummary.data.merchants.map((m) => {
@@ -551,20 +532,20 @@ export function FlowTab({
                       : undefined
                   }
                 >
-                  <span className="block truncate text-[15px] font-medium text-[var(--text)]">
+                  <span className="block truncate text-callout font-medium text-[var(--label)]">
                     {m.merchant}
                   </span>
-                  <span className="tnum mt-1.5 block text-xl font-bold text-[var(--text)]">
-                    {fmtMoney(net)}
+                  <span className="mt-1.5 block">
+                    <Money cents={net} tier="title" />
                   </span>
-                  <span className="tnum mt-1 flex items-center gap-1.5 text-[13px] text-[var(--dim)]">
+                  <span className="tnum mt-1 flex items-center gap-1.5 text-footnote text-[var(--label-2)]">
                     {count} 笔
                     {m.monthPendingCount > 0 && (
                       <>
                         <span
                           aria-hidden
                           className="h-1.5 w-1.5 rounded-full"
-                          style={{ background: "var(--warn)" }}
+                          style={{ background: "var(--status-pending)" }}
                         />
                         另 {m.monthPendingCount} 笔待核实
                       </>
@@ -585,38 +566,54 @@ export function FlowTab({
           </>
         )}
         {flow.error && (
-          <p role="alert" className="text-sm" style={{ color: "var(--danger-text)" }}>
+          <p role="alert" className="text-callout" style={{ color: "var(--danger-text)" }}>
             流水加载失败，切换月份或重试。
           </p>
         )}
         {flow.data && groups.length === 0 && (
-          <p className="mt-6 text-center text-sm text-[var(--dim)]">
-            没有符合条件的流水。
-          </p>
+          <div className="mt-6 text-center">
+            <p className="text-callout text-[var(--label-2)]">
+              没有符合条件的流水
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSearch("");
+                setSearchOpen(false);
+                setCategoryFilter("");
+                setSubcategoryFilter("");
+                setDateFilter(null);
+              }}
+              className="press-scale mt-3 min-h-11 rounded-full px-5 py-2.5 text-callout font-semibold text-[var(--accent)]"
+              style={{ background: "var(--accent-soft)" }}
+            >
+              清除筛选
+            </button>
+          </div>
         )}
         {groups.map((group) => (
           <section key={group.date} aria-label={`${group.date} 流水`}>
             <div className="flex items-baseline justify-between gap-3 px-4">
-              <h2 className="text-[13px] font-semibold uppercase tracking-wide text-[var(--dim)]">
+              <h2 className="text-footnote font-semibold text-[var(--label-2)]">
                 {dayHeading(group.date)}
                 {isToday(group.date) && (
-                  <span className="font-normal normal-case tracking-normal">
+                  <span className="font-normal">
                     {" "}
                     · 今天
                   </span>
                 )}
               </h2>
-              <p className="tnum text-[13px] text-[var(--dim)]">
+              <p className="tnum text-footnote text-[var(--label-2)]">
                 {group.expenseCents !== 0 && (
                   <>
                     {group.expenseCents < 0 ? "支出净额 " : "支出 "}
-                    {fmtMoney(group.expenseCents)}
+                    <Money cents={group.expenseCents} />
                   </>
                 )}
                 {group.incomeCents > 0 && (
                   <span style={{ color: "var(--income)" }}>
                     {group.expenseCents !== 0 ? " · " : ""}收入{" "}
-                    {fmtMoney(group.incomeCents)}
+                    <Money cents={group.incomeCents} tone="income" />
                   </span>
                 )}
               </p>

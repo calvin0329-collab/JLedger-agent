@@ -1,4 +1,4 @@
-// 净值 (Neon P0/P1): independent header with a glass + button, an iOS
+// 净值 (design-review P0/P1): independent header with a glass + button, an iOS
 // native empty state when no account exists yet (no $0 shell), and —
 // once accounts exist — the net-worth card with a 2×2 asset/liability
 // grid, asset/liability stacked bars with legends, and inset-grouped
@@ -19,7 +19,7 @@ import {
   shiftMonth,
   type AccountKind,
 } from "./lib";
-import { BottomSheet, ErrorNote, KpiMoney } from "./ui";
+import { BottomSheet, ErrorNote, Money } from "./ui";
 import { invalidateAccounts } from "./queries";
 
 type NetWorth = ApiResponse<typeof api, "getNetWorth">;
@@ -43,12 +43,13 @@ const KIND_FORM_LABELS: Record<AccountKind, string> = {
   liability: "负债",
 };
 
-/** Stacked-bar / icon colors (Neon P0-2). */
+/** Account-kind colors: titanium family for assets (§1.9 net worth
+ * only), neutral/danger for liabilities. Orange stays pending-only. */
 const KIND_COLOR: Record<AccountKind, string> = {
-  cash: "var(--positive)",
-  investment: "#0A84FF",
-  credit_card: "var(--warn)",
-  liability: "var(--expense)",
+  cash: "var(--networth)",
+  investment: "color-mix(in srgb, var(--networth) 55%, var(--surface-2))",
+  credit_card: "var(--label-3)",
+  liability: "var(--danger)",
 };
 
 function KindIcon({ kind, size = 40 }: { kind: AccountKind; size?: number }) {
@@ -68,11 +69,11 @@ function KindIcon({ kind, size = 40 }: { kind: AccountKind; size?: number }) {
       style={{
         width: size,
         height: size,
-        borderRadius: size * 0.28,
-        background: `color-mix(in srgb, ${color} 18%, transparent)`,
+        borderRadius: size >= 40 ? "var(--r-tile)" : "var(--r-cell)",
+        background: color,
       }}
     >
-      <Icon size={size * 0.55} color={color} strokeWidth={2} />
+      <Icon size={size * 0.55} color="var(--on-accent)" strokeWidth={2} />
     </span>
   );
 }
@@ -117,23 +118,22 @@ function AccountRow({ account }: { account: Account }) {
         aria-expanded={open}
         aria-label={`${open ? "收起" : "更新余额"}账户 ${account.name}`}
         onClick={() => setOpen((v) => !v)}
-        className="press-row flex w-full items-center gap-3 px-4 py-3 text-left"
+        className="press-row flex min-h-11 w-full items-center gap-3 px-4 py-3 text-left"
       >
         <KindIcon kind={account.kind} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] font-medium text-[var(--text)]">
+          <span className="block truncate text-body font-medium text-[var(--label)]">
             {account.name}
           </span>
-          <span className="mt-0.5 block text-[13px] text-[var(--dim)]">
+          <span className="mt-0.5 block text-footnote text-[var(--label-2)]">
             {KIND_ZH[account.kind]}
           </span>
         </span>
-        <span
-          className="tnum shrink-0 text-[17px] font-semibold"
-          style={{ color: shown < 0 ? "var(--danger-text)" : "var(--text)" }}
-        >
-          {shown < 0 ? `−${fmtMoney(-shown)}` : fmtMoney(shown)}
-        </span>
+        <Money
+          cents={shown}
+          tier="row"
+          tone={shown < 0 ? "negative" : "expense"}
+        />
       </button>
       {open && (
         <div className="px-4 pb-3 pl-[68px]">
@@ -144,8 +144,8 @@ function AccountRow({ account }: { account: Account }) {
               value={text}
               placeholder={centsToDollarInput(account.balanceCents)}
               onChange={(e) => setText(e.target.value)}
-              className="tnum w-32 rounded-lg border border-transparent px-2 py-1.5 text-sm text-[var(--text)]"
-              style={{ background: "var(--surface-alt)" }}
+              className="tnum min-h-11 w-32 rounded-lg border border-transparent px-2 py-1.5 text-callout text-[var(--label)]"
+              style={{ background: "var(--surface-2)" }}
             />
             <button
               type="button"
@@ -159,7 +159,7 @@ function AccountRow({ account }: { account: Account }) {
                 setError(null);
                 calibrate.mutate(cents);
               }}
-              className="rounded-full bg-[var(--accent)] px-3 py-1.5 text-sm font-medium text-[var(--on-accent)] disabled:opacity-50"
+              className="min-h-11 rounded-full bg-[var(--accent)] px-3 py-1.5 text-callout font-medium text-[var(--on-accent)] disabled:opacity-50"
             >
               更新余额
             </button>
@@ -168,15 +168,15 @@ function AccountRow({ account }: { account: Account }) {
                 <button
                   type="button"
                   onClick={() => remove.mutate()}
-                  className="rounded-full px-3 py-1.5 text-sm font-medium text-white"
-                  style={{ background: "var(--expense)" }}
+                  className="min-h-11 rounded-full px-3 py-1.5 text-callout font-medium text-[var(--on-accent)]"
+                  style={{ background: "var(--danger)" }}
                 >
                   确认删除
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmingDelete(false)}
-                  className="px-1 text-sm text-[var(--dim)]"
+                  className="min-h-11 px-1 text-callout text-[var(--label-2)]"
                 >
                   取消
                 </button>
@@ -185,13 +185,13 @@ function AccountRow({ account }: { account: Account }) {
               <button
                 type="button"
                 onClick={() => setConfirmingDelete(true)}
-                className="px-2 py-1.5 text-sm text-[var(--dim)]"
+                className="min-h-11 px-2 py-1.5 text-callout text-[var(--label-2)]"
               >
                 删除账户
               </button>
             )}
           </div>
-          <p className="mt-1 text-[13px] text-[var(--dim)]">
+          <p className="mt-1 text-footnote text-[var(--label-2)]">
             把余额对齐到真实数字（信用卡/负债填当前欠款）。
           </p>
           <ErrorNote message={error} />
@@ -240,14 +240,14 @@ function AddAccountForm({ onDone }: { onDone: () => void }) {
   }
 
   const inputCls =
-    "w-full rounded-xl border border-transparent px-3 py-2 text-base text-[var(--text)]";
-  const inputStyle = { background: "var(--surface-alt)" };
+    "min-h-11 w-full rounded-[var(--r-inset)] border border-transparent px-3 py-2 text-body text-[var(--label)]";
+  const inputStyle = { background: "var(--surface-2)" };
   return (
     <form onSubmit={submit}>
-      <h3 className="text-[17px] font-semibold text-[var(--text)]">新增账户</h3>
+      <h3 className="text-body font-semibold text-[var(--label)]">新增账户</h3>
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div>
-          <label htmlFor="acct-name" className="mb-1 block text-sm text-[var(--dim)]">
+          <label htmlFor="acct-name" className="mb-1 block text-callout text-[var(--label-2)]">
             名称
           </label>
           <input
@@ -263,7 +263,7 @@ function AddAccountForm({ onDone }: { onDone: () => void }) {
           />
         </div>
         <div>
-          <label htmlFor="acct-kind" className="mb-1 block text-sm text-[var(--dim)]">
+          <label htmlFor="acct-kind" className="mb-1 block text-callout text-[var(--label-2)]">
             类型
           </label>
           <select
@@ -282,7 +282,7 @@ function AddAccountForm({ onDone }: { onDone: () => void }) {
           </select>
         </div>
         <div>
-          <label htmlFor="acct-balance" className="mb-1 block text-sm text-[var(--dim)]">
+          <label htmlFor="acct-balance" className="mb-1 block text-callout text-[var(--label-2)]">
             当前余额 (CAD)
           </label>
           <input
@@ -297,7 +297,7 @@ function AddAccountForm({ onDone }: { onDone: () => void }) {
           />
         </div>
       </div>
-      <p className="mt-2 text-sm text-[var(--dim)]">
+      <p className="mt-2 text-callout text-[var(--label-2)]">
         信用卡和负债填目前欠款金额；之后记的账会自动增减。
       </p>
       <ErrorNote message={error} />
@@ -305,15 +305,15 @@ function AddAccountForm({ onDone }: { onDone: () => void }) {
         <button
           type="submit"
           disabled={add.isPending}
-          className="press-scale rounded-full bg-[var(--accent)] px-5 py-2 font-medium text-[var(--on-accent)] disabled:opacity-50"
+          className="press-scale min-h-11 rounded-full bg-[var(--accent)] px-5 py-2 font-medium text-[var(--on-accent)] disabled:opacity-50"
         >
           {add.isPending ? "添加中…" : "添加账户"}
         </button>
         <button
           type="button"
           onClick={onDone}
-          className="press-scale rounded-full px-4 py-2 text-[var(--dim)]"
-          style={{ background: "var(--surface-alt)" }}
+          className="press-scale min-h-11 rounded-full px-4 py-2 text-[var(--label-2)]"
+          style={{ background: "var(--surface-2)" }}
         >
           取消
         </button>
@@ -349,26 +349,15 @@ function HistoryChart({
         `${i === 0 ? "M" : "L"}${px(i).toFixed(1)},${py(s.netWorthCents).toFixed(1)}`,
     )
     .join(" ");
-  const area =
-    snapshots.length > 1
-      ? `${d} L${px(snapshots.length - 1).toFixed(1)},${(H - pad).toFixed(1)} L${px(0).toFixed(1)},${(H - pad).toFixed(1)} Z`
-      : "";
   const first = snapshots[0];
   const last = snapshots[snapshots.length - 1];
   return (
     <div>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="近几个月净值走势">
-        <defs>
-          <linearGradient id="nwFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--positive)" stopOpacity="0.18" />
-            <stop offset="100%" stopColor="var(--positive)" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        {area ? <path d={area} fill="url(#nwFill)" stroke="none" /> : null}
         <path
           d={d}
           fill="none"
-          stroke="var(--positive)"
+          stroke="var(--networth)"
           strokeWidth={2.5}
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -377,8 +366,8 @@ function HistoryChart({
           <text
             x={pad}
             y={Math.max(12, py(first.netWorthCents) - 8)}
-            fontSize="10"
-            fill="var(--dim)"
+            fontSize="12"
+            fill="var(--label-2)"
           >
             {fmtMoney(first.netWorthCents)}
           </text>
@@ -389,7 +378,7 @@ function HistoryChart({
               cx={px(snapshots.length - 1)}
               cy={py(last.netWorthCents)}
               r={4}
-              fill="var(--positive)"
+              fill="var(--networth)"
               stroke="var(--surface)"
               strokeWidth={2}
             />
@@ -397,15 +386,15 @@ function HistoryChart({
               x={W - pad}
               y={Math.max(12, py(last.netWorthCents) - 8)}
               textAnchor="end"
-              fontSize="10"
-              fill="var(--dim)"
+              fontSize="12"
+              fill="var(--label-2)"
             >
               {fmtMoney(last.netWorthCents)}
             </text>
           </>
         )}
       </svg>
-      <div className="flex items-center justify-between text-xs" style={{ color: "var(--tertiary)" }}>
+      <div className="flex items-center justify-between text-caption" style={{ color: "var(--label-3)" }}>
         {snapshots.map((s) => (
           <span key={s.month}>{Number.parseInt(s.month.slice(5), 10)}月</span>
         ))}
@@ -435,14 +424,14 @@ function StackedBar({
   return (
     <div>
       <div className="flex items-baseline justify-between gap-3">
-        <h3 className="text-[15px] font-semibold text-[var(--text)]">{title}</h3>
-        <p className="tnum text-[15px] font-semibold text-[var(--text)]">
-          {fmtMoney(total)}
+        <h3 className="text-callout font-semibold text-[var(--label)]">{title}</h3>
+        <p className="tnum text-callout font-semibold text-[var(--label)]">
+          <Money cents={total} />
         </p>
       </div>
       <div
         className="mt-2 flex h-3.5 w-full gap-[2px] overflow-hidden rounded-full"
-        style={{ background: "var(--surface-alt)" }}
+        style={{ background: "var(--surface-2)" }}
         role="img"
         aria-label={`${title}构成：${segments
           .map((x) => `${KIND_ZH[x.kind]} ${fmtMoney(x.cents)}`)
@@ -463,15 +452,15 @@ function StackedBar({
       </div>
       <ul className="mt-2.5 space-y-1.5">
         {segments.map((x) => (
-          <li key={x.kind} className="flex items-center gap-2 text-[13px]">
+          <li key={x.kind} className="flex items-center gap-2 text-footnote">
             <span
               aria-hidden
               className="h-2.5 w-2.5 shrink-0 rounded-full"
               style={{ background: KIND_COLOR[x.kind] }}
             />
-            <span className="flex-1 text-[var(--dim)]">{KIND_ZH[x.kind]}</span>
-            <span className="tnum text-[var(--text)]">{fmtMoney(x.cents)}</span>
-            <span className="tnum w-12 text-right text-[var(--dim)]">
+            <span className="flex-1 text-[var(--label-2)]">{KIND_ZH[x.kind]}</span>
+            <Money cents={x.cents} />
+            <span className="tnum w-12 text-right text-[var(--label-2)]">
               {positiveTotal > 0
                 ? `${((Math.max(0, x.cents) / positiveTotal) * 100).toFixed(1)}%`
                 : "—"}
@@ -543,7 +532,7 @@ export function NetWorthTab() {
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-[34px] font-bold leading-tight text-[var(--text)]">
+        <h1 className="text-title-l font-bold leading-tight text-[var(--label)]">
           净值
         </h1>
         <button
@@ -551,7 +540,7 @@ export function NetWorthTab() {
           aria-label="添加账户"
           aria-expanded={showAdd}
           onClick={() => setShowAdd((v) => !v)}
-          className="glass press-scale flex h-11 w-11 items-center justify-center rounded-full text-[var(--text)]"
+          className="glass press-scale flex h-11 w-11 items-center justify-center rounded-full text-[var(--label)]"
         >
           <Plus size={22} strokeWidth={2} aria-hidden />
         </button>
@@ -567,109 +556,103 @@ export function NetWorthTab() {
         </section>
       ) : netWorth.error || !data ? (
         <section aria-label="净资产" className="card mt-4 p-4">
-          <p role="alert" className="text-sm" style={{ color: "var(--danger-text)" }}>
+          <p role="alert" className="text-callout" style={{ color: "var(--danger-text)" }}>
             净值加载失败，切换页面重试。
           </p>
         </section>
       ) : !hasAccounts ? (
         <>
-          {/* iOS native empty state — no $0 shell */}
-          <div className="flex flex-col items-center px-6 pb-4 pt-20 text-center">
-            <span
-              aria-hidden
-              className="flex h-[72px] w-[72px] items-center justify-center rounded-full"
-              style={{
-                background:
-                  "color-mix(in srgb, var(--accent) 18%, transparent)",
-              }}
-            >
-              <Wallet size={34} strokeWidth={1.8} style={{ color: "var(--accent)" }} />
-            </span>
-            <h2 className="mt-5 text-xl font-bold text-[var(--text)]">
-              开始追踪净资产
-            </h2>
-            <p className="mt-2 max-w-[280px] text-[15px] leading-snug text-[var(--dim)]">
-              添加银行卡、投资与信用卡，自动汇总家庭资产负债。
+          <div className="card mt-4 px-4 py-6 text-center">
+            <p className="text-callout text-[var(--label-2)]">
+              添加银行卡、投资与信用卡，自动汇总资产负债
             </p>
             <button
               type="button"
               aria-expanded={showAdd}
               onClick={() => setShowAdd(true)}
-              className="press-scale mt-6 rounded-full bg-[var(--accent)] px-6 py-3 text-[17px] font-semibold text-[var(--on-accent)]"
+              className="press-scale mt-4 min-h-11 rounded-full bg-[var(--accent)] px-6 py-3 text-body font-semibold text-[var(--on-accent)]"
             >
-              添加首个账户
+              添加第一个账户
             </button>
           </div>
         </>
       ) : (
         <>
-          <section aria-label="净资产" className="card mt-4 p-4">
-            <p className="text-[13px] font-medium text-[var(--dim)]">
+          <section
+            aria-label="净资产"
+            className="card mt-4 p-4"
+            style={{ background: "var(--networth-surface)" }}
+          >
+            <p
+              className="text-callout font-medium"
+              style={{ color: "var(--on-accent)" }}
+            >
               净资产 (CAD)
             </p>
-            <p
-              className="mt-1 text-4xl font-bold tracking-tight"
-              style={{
-                color:
-                  data.netWorthCents < 0
-                    ? "var(--danger-text)"
-                    : "var(--text)",
-              }}
-            >
-              <KpiMoney cents={data.netWorthCents} />
+            <p className="mt-1">
+              <Money cents={data.netWorthCents} tier="hero" tone="on-brand" />
             </p>
             {monthDelta !== null && (
               <p className="mt-2">
                 <span
-                  className="tnum inline-flex items-center rounded-full px-2.5 py-1 text-[13px] font-semibold"
+                  className="tnum inline-flex items-center rounded-full px-2.5 py-1 text-footnote font-semibold"
                   style={{
-                    background: `color-mix(in srgb, ${
-                      monthDelta >= 0 ? "var(--positive)" : "var(--expense)"
-                    } 15%, transparent)`,
-                    color: monthDelta >= 0 ? "var(--positive)" : "var(--expense)",
+                    background:
+                      "color-mix(in srgb, var(--on-accent) 18%, transparent)",
+                    color: "var(--on-accent)",
                   }}
                 >
-                  本月 {monthDelta >= 0 ? "+" : "−"}
-                  {fmtMoney(Math.abs(monthDelta))}
+                  本月{" "}
+                  <Money
+                    cents={monthDelta}
+                    tone="on-brand"
+                    sign="always"
+                  />
                   {monthDeltaPct !== null &&
                     `（${monthDeltaPct >= 0 ? "+" : ""}${monthDeltaPct.toFixed(1)}%）`}
                 </span>
               </p>
             )}
-            {snapshots.length >= 2 && (
+          </section>
+
+          <section aria-label="净值走势" className="card mt-3 p-4">
+            <h2 className="text-body font-semibold text-[var(--label)]">
+              净值走势
+            </h2>
+            {snapshots.length >= 2 ? (
               <div className="mt-3">
                 <HistoryChart snapshots={snapshots.slice(-6)} />
               </div>
+            ) : (
+              <p className="mt-2 text-callout text-[var(--label-2)]">
+                下个月起出现走势
+              </p>
             )}
             <div className="mt-4 grid grid-cols-2 gap-2">
               {gridCells.map((cell) => (
                 <div
                   key={cell.kind}
-                  className="rounded-2xl px-3.5 py-3"
-                  style={{ background: "var(--surface-alt)" }}
+                  className="rounded-[var(--r-inset)] px-3.5 py-3"
+                  style={{ background: "var(--surface-2)" }}
                 >
-                  <p className="flex items-center gap-1.5 text-[13px] text-[var(--dim)]">
+                  <p className="flex items-center gap-1.5 text-footnote text-[var(--label-2)]">
                     <span
                       aria-hidden
                       className="h-2 w-2 rounded-full"
-                      style={{
-                        background: KIND_COLOR[cell.kind],
-                      }}
+                      style={{ background: KIND_COLOR[cell.kind] }}
                     />
                     {KIND_ZH[cell.kind]}
                   </p>
-                  <p
-                    className="tnum mt-1 text-[17px] font-semibold"
-                    style={{
-                      color:
+                  <p className="mt-1">
+                    <Money
+                      cents={!cell.asset ? -cell.cents : cell.cents}
+                      tier="row"
+                      tone={
                         !cell.asset && cell.cents > 0
-                          ? "var(--danger-text)"
-                          : "var(--text)",
-                    }}
-                  >
-                    {!cell.asset && cell.cents > 0
-                      ? `−${fmtMoney(cell.cents)}`
-                      : fmtMoney(cell.cents)}
+                          ? "negative"
+                          : "expense"
+                      }
+                    />
                   </p>
                 </div>
               ))}
@@ -678,11 +661,11 @@ export function NetWorthTab() {
 
           <section aria-label="资产与负债构成" className="card mt-3 space-y-5 p-4">
             <div className="flex items-baseline justify-between gap-3">
-              <h2 className="text-[17px] font-semibold text-[var(--text)]">
+              <h2 className="text-body font-semibold text-[var(--label)]">
                 资产与负债
               </h2>
               {data.cashCents + data.investmentCents > 0 && (
-                <span className="tnum text-[13px] text-[var(--dim)]">
+                <span className="tnum text-footnote text-[var(--label-2)]">
                   负债率{" "}
                   {Math.round(
                     (liabilityTotal /
@@ -706,7 +689,7 @@ export function NetWorthTab() {
                 ]}
               />
             ) : (
-              <p className="text-[15px] text-[var(--dim)]">暂无资产</p>
+              <p className="text-callout text-[var(--label-2)]">暂无资产</p>
             )}
             {liabilityTotal > 0 ? (
               <StackedBar
@@ -721,7 +704,7 @@ export function NetWorthTab() {
                 ]}
               />
             ) : (
-              <p className="text-[15px] text-[var(--dim)]">无负债</p>
+              <p className="text-callout text-[var(--label-2)]">无负债</p>
             )}
           </section>
 
@@ -733,19 +716,14 @@ export function NetWorthTab() {
             return (
               <section key={kind} aria-label={`${KIND_ZH[kind]}账户`}>
                 <div className="mt-6 flex items-baseline justify-between px-4">
-                  <h2 className="text-[13px] font-semibold uppercase tracking-wide text-[var(--dim)]">
+                  <h2 className="text-footnote font-semibold text-[var(--label-2)]">
                     {KIND_ZH[kind]}
                   </h2>
-                  <p
-                    className="tnum text-[13px]"
-                    style={{
-                      color:
-                        groupTotal < 0 ? "var(--danger-text)" : "var(--dim)",
-                    }}
-                  >
-                    {groupTotal < 0
-                      ? `−${fmtMoney(-groupTotal)}`
-                      : fmtMoney(groupTotal)}
+                  <p className="text-footnote">
+                    <Money
+                      cents={groupTotal}
+                      tone={groupTotal < 0 ? "negative" : "muted"}
+                    />
                   </p>
                 </div>
                 <div className="card mt-2 overflow-hidden">

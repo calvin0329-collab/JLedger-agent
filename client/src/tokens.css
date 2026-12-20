@@ -1,0 +1,150 @@
+/* Design tokens — implementation of docs/design-spec.md v1.0 §3/§5
+ * (repo: ~/workspace/jledger-repo/docs/design-spec.md). The spec is
+ * the source of truth; when this file disagrees with it, fix this
+ * file. Every color token carries a light and a dark value. */
+
+@theme {
+  --text-hero: 40px;
+  --text-hero--line-height: 44px;
+  --text-title-l: 34px;
+  --text-title-l--line-height: 41px;
+  --text-kpi: 28px;
+  --text-kpi--line-height: 34px;
+  --text-title-2: 22px;
+  --text-title-2--line-height: 28px;
+  --text-body: 17px;
+  --text-body--line-height: 22px;
+  --text-callout: 15px;
+  --text-callout--line-height: 20px;
+  --text-footnote: 13px;
+  --text-footnote--line-height: 18px;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-micro: 11px;
+  --text-micro--line-height: 13px;
+  --radius-card: 20px;
+  --radius-inset: 14px;
+  --radius-sheet: 28px;
+  --radius-tile: 10px;
+  --radius-cell: 8px;
+}
+
+:root {
+  color-scheme: light dark;
+  /* §3.1 base */
+  --bg: #f2f2f7;
+  --surface: #ffffff;
+  --surface-2: #ececf0;
+  --label: #000000;
+  --label-2: #6e6e73;
+  --label-3: #8e8e93;
+  --separator: #e5e5ea;
+  --card-border: rgba(60, 60, 67, 0.08);
+  --last-month: #c7c7cc;
+  --progress-tick: #ffffff;
+  --progress-tick-shadow: 0 0 2px rgba(0, 0, 0, 0.45);
+  /* §3.2 semantic — one meaning each */
+  --accent: #007aff;
+  --on-accent: #ffffff;
+  --income: #0b7a55;
+  --income-surface: #0b7a55;
+  --networth: #4f6b8a;
+  --networth-surface: #4f6b8a;
+  --status-pending: #b25000;
+  --status-pending-text: #9e4700;
+  --status-pending-bg: rgba(178, 80, 0, 0.12);
+  --danger: #ff3b30;
+  --danger-text: #d70015;
+  /* §3.3 category colors (solid tile + white glyph) */
+  --cat-housing: #4e54c8;
+  --cat-groceries: #658500;
+  --cat-dining: #c85028;
+  --cat-alcohol: #a2845e;
+  --cat-transport: #0e7fa8;
+  --cat-utilities: #0e857f;
+  --cat-shopping: #b248de;
+  --cat-health: #c94063;
+  --cat-travel: #c2439b;
+  --cat-entertainment: #8b3a62;
+  --cat-kids: #6a4be0;
+  --cat-gifts: #a67600;
+  --cat-business: #455a64;
+  --cat-other: #8e8e93;
+  /* §5.3 radii */
+  --r-card: 20px;
+  --r-inset: 14px;
+  --r-sheet: 28px;
+  --r-tile: 10px;
+  --r-cell: 8px;
+  /* derived / chrome (not spec colors): glass, shadows, soft tints */
+  --accent-soft: rgba(0, 122, 255, 0.08);
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.65);
+  --glass-highlight: rgba(255, 255, 255, 0.75);
+  --glass-shadow: rgba(0, 0, 0, 0.1);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.02), 0 12px 32px rgba(0, 0, 0, 0.04);
+  --divider: rgba(60, 60, 67, 0.08);
+  --seg-rest: #d1d1d6;
+  --tab-selected-bg: rgba(0, 0, 0, 0.06);
+  --tab-selected-text: #007aff;
+  --scrim: rgba(0, 0, 0, 0.32);
+  --ring-tick-stroke: rgba(0, 0, 0, 0.35);
+  /* legacy aliases (Batch 1): old names keep working while call
+   * sites migrate; new code uses the spec names above. */
+  --text: var(--label);
+  --dim: var(--label-2);
+  --tertiary: var(--label-3);
+  --surface-alt: var(--surface-2);
+  --border: var(--separator);
+  --radius: var(--r-card);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000;
+    --surface: #1c1c1e;
+    --surface-2: #2c2c2e;
+    --label: #ffffff;
+    --label-2: #98989f;
+    --label-3: #8e8e93;
+    --separator: rgba(84, 84, 88, 0.45);
+    --card-border: rgba(255, 255, 255, 0.08);
+    --last-month: #48484a;
+    --progress-tick: #ffffff;
+    --accent: #0a84ff;
+    --on-accent: #ffffff;
+    --income: #2fbf8f;
+    --income-surface: #0f6b4b;
+    --networth: #8fa9c7;
+    --networth-surface: #3d5773;
+    --status-pending: #ff9f0a;
+    --status-pending-text: #ff9f0a;
+    --status-pending-bg: rgba(255, 159, 10, 0.18);
+    --danger: #ff453a;
+    --danger-text: #ff6961;
+    --cat-housing: #696fe0;
+    --cat-groceries: #739608;
+    --cat-dining: #df6238;
+    --cat-alcohol: #ac8e68;
+    --cat-transport: #1b96c2;
+    --cat-utilities: #1a9993;
+    --cat-shopping: #bf5af2;
+    --cat-health: #dc5275;
+    --cat-travel: #d455ae;
+    --cat-entertainment: #a84c7a;
+    --cat-kids: #6e55e6;
+    --cat-gifts: #b8860b;
+    --cat-business: #5c737e;
+    --cat-other: #8e8e93;
+    --accent-soft: rgba(10, 132, 255, 0.16);
+    --glass-bg: rgba(28, 28, 30, 0.72);
+    --glass-border: rgba(255, 255, 255, 0.18);
+    --glass-highlight: rgba(255, 255, 255, 0.16);
+    --glass-shadow: rgba(0, 0, 0, 0.48);
+    --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --divider: rgba(84, 84, 88, 0.35);
+    --seg-rest: #48484a;
+    --tab-selected-bg: rgba(255, 255, 255, 0.14);
+    --tab-selected-text: #ffffff;
+  }
+}

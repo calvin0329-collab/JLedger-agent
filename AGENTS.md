@@ -1,3 +1,10 @@
+## 设计权威（改界面前必读）
+1. docs/design-spec.md 第 1 章「产品拍板约束」（只有项目负责人能改）
+2. docs/design-spec.md 第 2–10 章
+3. client/src/tokens.css
+4. docs/design/archive/ 旧参考图（冲突时一律以上面为准）
+需求与 design-spec 冲突时，先停下来问。
+
 # Building this web artifact
 
 This directory is a web artifact — a TypeScript space: a React client in

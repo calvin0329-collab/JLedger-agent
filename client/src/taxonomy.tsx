@@ -10,6 +10,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import {
   CATEGORY_META,
+  categoryColorForName,
   categoriesForType as staticForType,
   categoryLabel as staticLabel,
   categoryMeta,
@@ -77,14 +78,21 @@ export function useTaxonomy(): TaxonomyHelpers {
       return [...staticSubs(category)];
     },
     metaFor: (category) => {
-      // Neon palette wins for known categories so the whole app shares
+      // Spec §3.3 palette wins for known categories so the whole app shares
       // one color set even though older rows stored the previous one;
       // user-created categories keep their stored color/icon.
       const known = CATEGORY_META[category];
       if (known) return { color: known.color, icon: known.icon };
       const found = byName.get(category);
-      if (found) return { color: found.color, icon: found.icon };
-      return { color: "#8E8E93", icon: "tag" };
+      if (found) {
+        // New categories default to the 其他 grey (spec §3.3 rule 4);
+        // a color the user picked themselves is kept as stored.
+        const color = found.color.toLowerCase().endsWith("8e8e93")
+          ? categoryColorForName(category)
+          : found.color;
+        return { color, icon: found.icon };
+      }
+      return { color: categoryColorForName(category), icon: "tag" };
     },
     labelFor: (category) => byName.get(category)?.displayName ?? staticLabel(category),
     exists: (category) => (cats ? byName.has(category) : staticForType("expense").includes(category) || staticLabel(category) !== category),

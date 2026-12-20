@@ -191,7 +191,8 @@ export function TxForm({
       }
       lineItems.push({
         name: row.name.trim(),
-        subcategory: row.subcategory,
+        // Dining: every line carries the one meal subcategory.
+        subcategory: category === "Dining" ? subcategory : row.subcategory,
         ...(qty !== undefined ? { quantity: qty } : {}),
         amountCents: amt,
       });
@@ -213,7 +214,10 @@ export function TxForm({
       isRefund: refundFlag,
       refund: refundFlag,
       category,
-      subcategory: lineItems.length > 0 ? "" : subcategory,
+      // Dining keeps its meal even with line items (the whole receipt
+      // unifies under it); other categories derive from the items.
+      subcategory:
+        lineItems.length > 0 && category !== "Dining" ? "" : subcategory,
       lineItems,
       merchant: merchant.trim(),
       note: note.trim(),
@@ -225,8 +229,8 @@ export function TxForm({
   }
 
   const inputCls =
-    "w-full rounded-xl border-0 bg-[var(--surface-alt)] px-4 py-3 text-base text-[var(--text)] outline-none";
-  const labelCls = "block text-sm text-[var(--dim)] mb-1";
+    "w-full rounded-[var(--r-inset)] border-0 bg-[var(--surface-2)] px-4 py-3 text-body text-[var(--label)] outline-none";
+  const labelCls = "block text-callout text-[var(--label-2)] mb-1";
   const suggestionApplied =
     suggestion !== null && category === suggestion && !categoryTouched;
 
@@ -242,7 +246,7 @@ export function TxForm({
             label: TYPE_LABELS[t],
           }))}
         />
-        <p className="mt-2 text-[13px] text-[var(--dim)]">
+        <p className="mt-2 text-footnote text-[var(--label-2)]">
           自己记的直接入账，不进收件箱。
         </p>
 
@@ -254,7 +258,7 @@ export function TxForm({
             id="tx-merchant"
             aria-label="商户或对方"
             {...FIELDS.addTransaction.merchant}
-            placeholder="比如 餐厅名、Tim Hortons、LCBO"
+            placeholder="比如 示例餐厅、Tim Hortons、LCBO"
             value={merchant}
             onChange={(e) => setMerchant(e.target.value)}
             className={inputCls}
@@ -269,7 +273,7 @@ export function TxForm({
                   : `用智能建议分类：${labelFor(suggestion)}${suggestionSubcategory ? ` ${suggestionSubcategory}` : ""}`
               }
               aria-pressed={suggestionApplied}
-              className="press-scale mt-2 inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-sm font-medium"
+              className="min-h-11 press-scale mt-2 inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-callout font-medium"
               style={
                 suggestionApplied
                   ? {
@@ -277,8 +281,8 @@ export function TxForm({
                       color: "var(--accent)",
                     }
                   : {
-                      background: "var(--surface-alt)",
-                      color: "var(--text)",
+                      background: "var(--surface-2)",
+                      color: "var(--label)",
                     }
               }
             >
@@ -307,7 +311,7 @@ export function TxForm({
               placeholder="0.00"
               value={amountText}
               onChange={(e) => setAmountText(e.target.value)}
-              className={`${inputCls} tnum text-[22px] font-bold`}
+              className={`${inputCls} tnum text-title-2 font-bold`}
             />
           </div>
           <div>
@@ -346,7 +350,7 @@ export function TxForm({
 
         {type === "expense" && (
           <div className="mt-3 flex items-center justify-between gap-3">
-            <span className="text-[15px] text-[var(--text)]">
+            <span className="text-callout text-[var(--label)]">
               退款冲销（记为同类负支出，净额抵消，不算收入）
             </span>
             <button
@@ -356,12 +360,12 @@ export function TxForm({
               aria-label="退款冲销"
               onClick={() => setIsRefund((v) => !v)}
               className={`relative h-[44px] w-[64px] shrink-0 rounded-full transition-colors ${
-                isRefund ? "bg-[var(--positive)]" : "bg-[var(--surface-alt)]"
+                isRefund ? "bg-[var(--accent)]" : "bg-[var(--surface-2)]"
               }`}
             >
               <span
                 aria-hidden
-                className={`absolute top-[6px] h-[32px] w-[32px] rounded-full bg-white shadow transition-all ${
+                className={`absolute top-[6px] h-[32px] w-[32px] rounded-full bg-[var(--progress-tick)] shadow transition-all ${
                   isRefund ? "left-[26px]" : "left-[6px]"
                 }`}
               />
@@ -411,7 +415,7 @@ export function TxForm({
                 </select>
               </div>
             </div>
-            <p className="mt-3 text-sm text-[var(--dim)]">
+            <p className="mt-3 text-callout text-[var(--label-2)]">
               转账只调整账户余额，不计入支出和收入。
             </p>
           </>
@@ -421,14 +425,14 @@ export function TxForm({
           type="button"
           aria-expanded={moreOpen}
           onClick={() => setMoreOpen((v) => !v)}
-          className="press-row mt-4 flex w-full items-center justify-between rounded-xl px-4 py-3 text-left text-[15px] font-medium text-[var(--text)]"
-          style={{ background: "var(--surface-alt)" }}
+          className="min-h-11 press-row mt-4 flex w-full items-center justify-between rounded-[var(--r-inset)] px-4 py-3 text-left text-callout font-medium text-[var(--label)]"
+          style={{ background: "var(--surface-2)" }}
         >
           更多（小类、明细、账户、备注）
           <ChevronDown
             size={18}
             aria-hidden
-            className="text-[var(--dim)] transition-transform"
+            className="text-[var(--label-2)] transition-transform"
             style={{ transform: moreOpen ? "rotate(180deg)" : undefined }}
           />
         </button>
@@ -457,8 +461,10 @@ export function TxForm({
                     </option>
                   ))}
                 </select>
-                <p className="mt-1 text-sm text-[var(--dim)]">
-                  填了逐件明细时，每件东西单独归小类，这里可以留空。
+                <p className="mt-1 text-callout text-[var(--label-2)]">
+                  {category === "Dining"
+                    ? "吃饭按餐次分：选了餐次，整笔明细（含税费小费）都归这个餐次。"
+                    : "填了逐件明细时，每件东西单独归小类，这里可以留空。"}
                 </p>
               </div>
             )}
@@ -505,26 +511,32 @@ export function TxForm({
                         }
                         className={`${inputCls} tnum`}
                       />
-                      <select
-                        aria-label={`明细 ${i + 1} 小类`}
-                        value={row.subcategory}
-                        onChange={(e) =>
-                          setLineRows((rows) =>
-                            rows.map((r, j) =>
-                              j === i ? { ...r, subcategory: e.target.value } : r,
-                            ),
-                          )
-                        }
-                        className={inputCls}
-                      >
-                        <option value="">未细分</option>
-                        {subsFor(category).map((s) => (
-                          <option key={s} value={s}>
-                            {s}
+                      {category !== "Dining" && (
+                        <select
+                          aria-label={`明细 ${i + 1} 小类`}
+                          value={row.subcategory}
+                          onChange={(e) =>
+                            setLineRows((rows) =>
+                              rows.map((r, j) =>
+                                j === i
+                                  ? { ...r, subcategory: e.target.value }
+                                  : r,
+                              ),
+                            )
+                          }
+                          className={inputCls}
+                        >
+                          <option value="">未细分</option>
+                          {subsFor(category).map((s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                          <option value={TAX_SUBCATEGORY}>
+                            {TAX_SUBCATEGORY}
                           </option>
-                        ))}
-                        <option value={TAX_SUBCATEGORY}>{TAX_SUBCATEGORY}</option>
-                      </select>
+                        </select>
+                      )}
                       <input
                         aria-label={`明细 ${i + 1} 数量`}
                         inputMode="decimal"
@@ -546,7 +558,7 @@ export function TxForm({
                       onClick={() =>
                         setLineRows((rows) => rows.filter((_, j) => j !== i))
                       }
-                      className="px-2 text-sm text-[var(--dim)]"
+                      className="px-2 text-callout text-[var(--label-2)]"
                     >
                       删除
                     </button>
@@ -560,7 +572,7 @@ export function TxForm({
                       { name: "", subcategory: "", quantity: "", amount: "" },
                     ])
                   }
-                  className="text-sm text-[var(--accent)] underline underline-offset-4"
+                  className="text-callout text-[var(--accent)] underline underline-offset-4"
                 >
                   ＋ 加一行明细
                 </button>
@@ -611,21 +623,21 @@ export function TxForm({
           above the keyboard (the sheet tracks the visual viewport). */}
       <div
         className="shrink-0 px-4 pb-4 pt-2"
-        style={{ borderTop: "0.5px solid var(--border)" }}
+        style={{ borderTop: "0.5px solid var(--separator)" }}
       >
         <ErrorNote message={error} />
         <div className="mt-2 flex gap-2">
           <button
             type="submit"
             disabled={add.isPending}
-            className="press-scale flex-1 rounded-full bg-[var(--accent)] px-4 py-3 text-[16px] font-semibold text-[var(--on-accent)] disabled:opacity-50"
+            className="min-h-11 press-scale flex-1 rounded-full bg-[var(--accent)] px-4 py-3 text-body font-semibold text-[var(--on-accent)] disabled:opacity-50"
           >
             {add.isPending ? "保存中…" : "保存"}
           </button>
           <button
             type="button"
             onClick={onDone}
-            className="press-scale rounded-full bg-[var(--surface-alt)] px-5 py-3 text-[16px] font-semibold text-[var(--text)]"
+            className="min-h-11 press-scale rounded-full bg-[var(--surface-2)] px-5 py-3 text-body font-semibold text-[var(--label)]"
           >
             取消
           </button>

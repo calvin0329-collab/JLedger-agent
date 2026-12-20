@@ -1,105 +1,14 @@
 @import "tailwindcss";
 @import "tailwindcss-safe-area";
+@import "./tokens.css";
 
 @theme {
-  --text-xs: 12px;
-  --text-xs--line-height: 16px;
-  --text-sm: 14px;
-  --text-sm--line-height: 20px;
-  --text-base: 16px;
-  --text-base--line-height: 24px;
-  --text-lg: 18px;
-  --text-lg--line-height: 28px;
-  --text-xl: 20px;
-  --text-xl--line-height: 28px;
-  --text-2xl: 24px;
-  --text-2xl--line-height: 32px;
-  --text-3xl: 30px;
-  --text-3xl--line-height: 36px;
-  --text-4xl: 36px;
-  --text-4xl--line-height: 40px;
-  --text-5xl: 48px;
-  --text-5xl--line-height: 52px;
   --font-display:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
-    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    -apple-system, "SF Pro Text", "PingFang SC", system-ui, sans-serif;
 }
 
-:root {
-  color-scheme: light dark;
-  /* iOS 26 system palette (spec §2) */
-  --bg: #f2f2f7;
-  --surface: #ffffff;
-  --surface-alt: #ececf0;
-  --text: #000000;
-  --dim: #6e6e73;
-  --tertiary: #8e8e93;
-  --border: #e5e5ea;
-  --accent: #007aff;
-  --on-accent: #ffffff;
-  --accent-soft: #e8f2ff;
-  --positive: #248a3d;
-  --expense: #d70015;
-  --danger: #ff3b30;
-  --danger-text: #d70015;
-  --income: #248a3d;
-  --warn: #ff9500;
-  --warn-soft: #fff3e0;
-  --warn-text: #c25e00;
-  --last-month: #c7c7cc;
-  --glass-bg: rgba(255, 255, 255, 0.72);
-  --glass-border: rgba(255, 255, 255, 0.65);
-  --radius: 20px;
-  --card-border: rgba(60, 60, 67, 0.08);
-  --tab-selected-bg: rgba(0, 0, 0, 0.06);
-  --tab-selected-text: #007aff;
-  --glass-highlight: rgba(255, 255, 255, 0.75);
-  --glass-shadow: rgba(0, 0, 0, 0.1);
-  --space-surface: var(--surface);
-  --space-surface-alt: var(--surface-alt);
-  --space-muted: var(--dim);
-  --space-border: var(--border);
-  --space-accent: var(--accent);
-}
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #000000;
-    --surface: #1c1c1e;
-    --surface-alt: #2c2c2e;
-    --text: #ffffff;
-    --dim: #98989f;
-    --tertiary: #8e8e93;
-    --border: rgba(84, 84, 88, 0.45);
-    --accent: #0a84ff;
-    --on-accent: #ffffff;
-    --accent-soft: #0a2a4d;
-    --positive: #30d158;
-    --expense: #ff453a;
-    --danger: #ff453a;
-    --danger-text: #ff6961;
-    --income: #30d158;
-    --warn: #ff9f0a;
-    --warn-soft: #3a2a10;
-    --warn-text: #ffb340;
-    --last-month: #48484a;
-    --glass-bg: rgba(28, 28, 30, 0.72);
-    --card-border: rgba(255, 255, 255, 0.08);
-    --tab-selected-bg: rgba(255, 255, 255, 0.14);
-    --tab-selected-text: #ffffff;
-    --glass-highlight: rgba(255, 255, 255, 0.16);
-    --glass-shadow: rgba(0, 0, 0, 0.48);
-    --glass-border: rgba(255, 255, 255, 0.18);
-  }
-}
-
-/* Phone tap targets: at least 44px tall (iOS HIG). Dense decorative
- * controls (composition-bar segments, heatmap cells) opt out with
- * min-h-0 where their size is driven by the layout itself. */
 @layer base {
-  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
-    min-height: 2.75rem;
-  }
   body {
     font-family: var(--font-display);
     -webkit-font-smoothing: antialiased;
@@ -137,13 +46,28 @@
     0 6px 22px var(--glass-shadow);
 }
 
-/* Main card layer: #1C1C1E on the #000 canvas in dark mode, 20px
-   corners everywhere a card/sheet/menu surface appears, 0.5pt inner
-   hairline. Card insets use --surface-alt (#2C2C2E in dark mode). */
+/* Hit-area expansion (spec §5.4): visually small controls get a
+ * >=44x44 tap target via a pseudo-element; visual size unchanged.
+ * If it would overlap a neighbour, widen the gap — never shrink. */
+.hit { position: relative; }
+.hit::after { content: ""; position: absolute; inset: -8px; }
+
+:root {
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-2);
+  --space-muted: var(--label-2);
+  --space-border: var(--separator);
+  --space-accent: var(--accent);
+}
+
+/* Card layer (spec §5.3/§5.6): solid surface, --r-card corners,
+   0.5pt hairline; insets use --surface-2. Glass is for floating
+   controls only. */
 .card {
   background: var(--surface);
   border: 0.5px solid var(--card-border);
-  border-radius: 20px;
+  border-radius: var(--r-card);
+  box-shadow: var(--card-shadow);
 }
 
 /* iOS segmented control on the fill track. */
@@ -151,20 +75,55 @@
   display: grid;
   gap: 2px;
   border-radius: 999px;
-  background: var(--surface-alt);
+  background: var(--surface-2);
   padding: 2px;
 }
 .segmented > button {
   border-radius: 999px;
   padding: 6px 4px;
-  font-size: 15px;
-  color: var(--text);
-  min-height: 44px;
+  font-size: var(--text-callout);
+  color: var(--label);
 }
 .segmented > button[aria-selected="true"] {
   background: var(--surface);
   font-weight: 600;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+/* Overview main switch: 36px track, white thumb inset 2px. */
+.segmented-main {
+  height: 36px;
+  border-radius: 18px;
+  background: rgba(118, 118, 128, 0.1);
+  padding: 2px;
+}
+.segmented-main > button {
+  min-height: 0;
+  padding: 0 4px;
+  font-size: var(--text-callout);
+  font-weight: 500;
+  color: var(--label-2);
+}
+.segmented-main > button[aria-selected="true"] {
+  color: var(--label);
+  font-weight: 600;
+}
+/* Cumulative/daily micro switch: 28px, 12px Medium, subordinate. */
+.segmented-micro {
+  height: 28px;
+  border-radius: 14px;
+  background: rgba(118, 118, 128, 0.1);
+  padding: 2px;
+}
+.segmented-micro > button {
+  min-height: 0;
+  padding: 0 10px;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--label-2);
+}
+.segmented-micro > button[aria-selected="true"] {
+  color: var(--label);
+  font-weight: 600;
 }
 
 @keyframes skeleton-pulse {
@@ -172,15 +131,21 @@
   50% { opacity: 0.45; }
 }
 .skeleton {
-  background: var(--surface-alt);
-  border-radius: 20px;
+  background: var(--surface-2);
+  border-radius: var(--r-card);
   animation: skeleton-pulse 1.4s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .skeleton { animation: none; }
 }
 
+/* Whole-space type rule (matches the overview): big titles Bold with
+ * tightened tracking; amounts are always one uniform string — $ and
+ * decimals never shrink or grey out — in tabular figures. */
 h1 {
+  letter-spacing: -0.02em;
+}
+h2 {
   letter-spacing: -0.02em;
 }
 
@@ -214,7 +179,7 @@ h1 {
   transition: background-color 120ms ease;
 }
 .press-row:active {
-  background-color: color-mix(in srgb, var(--surface-alt) 60%, transparent);
+  background-color: color-mix(in srgb, var(--surface-2) 60%, transparent);
 }
 .press-scale {
   transition: transform 120ms ease;
@@ -233,10 +198,20 @@ h1 {
   to { opacity: 1; transform: translateY(0); }
 }
 .sheet-enter {
-  animation: sheet-enter 220ms ease-out;
+  animation: sheet-enter 320ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 @media (prefers-reduced-motion: reduce) {
   .sheet-enter { animation: none; }
+}
+
+/* Undo toast (spec §5.5): in 240ms. */
+@keyframes toast-enter {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.toast-enter { animation: toast-enter 240ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .toast-enter { animation: none; }
 }
 
 /* Spotlight search: the bar rises from the bottom magnifier's corner

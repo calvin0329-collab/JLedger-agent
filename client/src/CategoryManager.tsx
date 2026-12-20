@@ -76,9 +76,9 @@ function SubRow({
   const others = siblings.filter((s) => s !== name);
 
   return (
-    <li className="py-2">
+    <li className="min-h-11 py-2">
       <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-[15px] text-[var(--text)]">
+        <span className="min-w-0 flex-1 truncate text-callout text-[var(--label)]">
           {name}
         </span>
         {!renaming && (
@@ -90,8 +90,8 @@ function SubRow({
                 setNewName(name);
                 setRenaming(true);
               }}
-              className="shrink-0 rounded-full px-3 py-1 text-sm text-[var(--dim)] disabled:opacity-50"
-              style={{ background: "var(--surface-alt)" }}
+              className="min-h-11 shrink-0 rounded-full px-3 py-1 text-callout text-[var(--label-2)] disabled:opacity-50"
+              style={{ background: "var(--surface-2)" }}
             >
               改名
             </button>
@@ -102,15 +102,15 @@ function SubRow({
                   disabled={busy}
                   onClick={() => remove.mutate()}
                   aria-label={`确认删除小类 ${name}`}
-                  className="shrink-0 rounded-full px-3 py-1 text-sm font-medium text-white disabled:opacity-50"
-                  style={{ background: "var(--expense)" }}
+                  className="min-h-11 shrink-0 rounded-full px-3 py-1 text-callout font-medium text-[var(--on-accent)] disabled:opacity-50"
+                  style={{ background: "var(--danger)" }}
                 >
                   删除？历史明细变未细分
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmingDelete(false)}
-                  className="shrink-0 px-1 text-sm text-[var(--dim)]"
+                  className="shrink-0 px-1 text-callout text-[var(--label-2)]"
                 >
                   取消
                 </button>
@@ -121,8 +121,8 @@ function SubRow({
                 disabled={busy}
                 onClick={() => setConfirmingDelete(true)}
                 aria-label={`删除小类 ${name}`}
-                className="shrink-0 rounded-full px-3 py-1 text-sm text-[var(--dim)] disabled:opacity-50"
-                style={{ background: "var(--surface-alt)" }}
+                className="min-h-11 shrink-0 rounded-full px-3 py-1 text-callout text-[var(--label-2)] disabled:opacity-50"
+                style={{ background: "var(--surface-2)" }}
               >
                 删除
               </button>
@@ -137,20 +137,20 @@ function SubRow({
             value={newName}
             {...FIELDS.renameSubcategory.to}
             onChange={(e) => setNewName(e.target.value)}
-            className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[15px] text-[var(--text)]"
+            className="min-h-11 min-w-0 flex-1 rounded-lg border border-[var(--separator)] bg-[var(--surface)] px-2 py-1.5 text-callout text-[var(--label)]"
           />
           <button
             type="button"
             disabled={busy || !newName.trim() || newName.trim() === name}
             onClick={() => rename.mutate()}
-            className="shrink-0 rounded-full bg-[var(--accent)] px-3 py-1.5 text-sm font-semibold text-[var(--on-accent)] disabled:opacity-50"
+            className="min-h-11 shrink-0 rounded-full bg-[var(--accent)] px-3 py-1.5 text-callout font-semibold text-[var(--on-accent)] disabled:opacity-50"
           >
             保存
           </button>
           <button
             type="button"
             onClick={() => setRenaming(false)}
-            className="shrink-0 px-1 text-sm text-[var(--dim)]"
+            className="shrink-0 px-1 text-callout text-[var(--label-2)]"
           >
             取消
           </button>
@@ -163,7 +163,7 @@ function SubRow({
               aria-label={`把小类 ${name} 合并到`}
               value={mergeTo}
               onChange={(e) => setMergeTo(e.target.value)}
-              className="cursor-pointer appearance-none rounded-full bg-[var(--surface-alt)] py-1 pl-3 pr-7 text-sm text-[var(--text)]"
+              className="min-h-11 cursor-pointer appearance-none rounded-full bg-[var(--surface-2)] py-1 pl-3 pr-7 text-callout text-[var(--label)]"
             >
               <option value="">合并到…</option>
               {others.map((s) => (
@@ -175,14 +175,14 @@ function SubRow({
             <ChevronDown
               size={14}
               aria-hidden
-              className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--dim)]"
+              className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--label-2)]"
             />
           </span>
           <button
             type="button"
             disabled={busy || !mergeTo}
             onClick={() => merge.mutate()}
-            className="shrink-0 rounded-full px-3 py-1 text-sm font-medium text-[var(--accent)] disabled:opacity-40"
+            className="min-h-11 shrink-0 rounded-full px-3 py-1 text-callout font-medium text-[var(--accent)] disabled:opacity-40"
             style={{ background: "var(--accent-soft)" }}
           >
             合并
@@ -255,11 +255,11 @@ function CategoryBlock({
       <div className="flex items-center gap-3">
         <CategoryIcon category={info.name} size={40} />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[17px] font-semibold text-[var(--text)]">
+          <p className="truncate text-body font-semibold text-[var(--label)]">
             {info.displayName}
           </p>
           {info.isSystem && (
-            <p className="text-[13px] text-[var(--dim)]">基础分类</p>
+            <p className="text-footnote text-[var(--label-2)]">基础分类</p>
           )}
         </div>
       </div>
@@ -273,8 +273,8 @@ function CategoryBlock({
               setDisplayName(info.displayName);
               setRenaming(true);
             }}
-            className="rounded-full px-3.5 py-1.5 text-sm text-[var(--text)] disabled:opacity-50"
-            style={{ background: "var(--surface-alt)" }}
+            className="min-h-11 rounded-full px-3.5 py-1.5 text-callout text-[var(--label)] disabled:opacity-50"
+            style={{ background: "var(--surface-2)" }}
           >
             改显示名
           </button>
@@ -285,20 +285,20 @@ function CategoryBlock({
               value={displayName}
               {...FIELDS.renameCategory.displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[15px] text-[var(--text)]"
+              className="min-h-11 min-w-0 flex-1 rounded-lg border border-[var(--separator)] bg-[var(--surface)] px-2 py-1.5 text-callout text-[var(--label)]"
             />
             <button
               type="button"
               disabled={busy || !displayName.trim()}
               onClick={() => rename.mutate()}
-              className="shrink-0 rounded-full bg-[var(--accent)] px-3 py-1.5 text-sm font-semibold text-[var(--on-accent)] disabled:opacity-50"
+              className="min-h-11 shrink-0 rounded-full bg-[var(--accent)] px-3 py-1.5 text-callout font-semibold text-[var(--on-accent)] disabled:opacity-50"
             >
               保存
             </button>
             <button
               type="button"
               onClick={() => setRenaming(false)}
-              className="shrink-0 px-1 text-sm text-[var(--dim)]"
+              className="shrink-0 px-1 text-callout text-[var(--label-2)]"
             >
               取消
             </button>
@@ -311,7 +311,7 @@ function CategoryBlock({
                 aria-label={`把 ${info.displayName} 合并到`}
                 value={mergeTo}
                 onChange={(e) => setMergeTo(e.target.value)}
-                className="cursor-pointer appearance-none rounded-full bg-[var(--surface-alt)] py-1.5 pl-3 pr-7 text-sm text-[var(--text)]"
+                className="min-h-11 cursor-pointer appearance-none rounded-full bg-[var(--surface-2)] py-1.5 pl-3 pr-7 text-callout text-[var(--label)]"
               >
                 <option value="">合并到…</option>
                 {mergeTargets.map((c) => (
@@ -323,14 +323,14 @@ function CategoryBlock({
               <ChevronDown
                 size={14}
                 aria-hidden
-                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--dim)]"
+                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--label-2)]"
               />
             </span>
             <button
               type="button"
               disabled={busy || !mergeTo}
               onClick={() => merge.mutate()}
-              className="rounded-full px-3.5 py-1.5 text-sm font-medium text-[var(--accent)] disabled:opacity-40"
+              className="min-h-11 rounded-full px-3.5 py-1.5 text-callout font-medium text-[var(--accent)] disabled:opacity-40"
               style={{ background: "var(--accent-soft)" }}
             >
               合并
@@ -345,15 +345,15 @@ function CategoryBlock({
                 disabled={busy}
                 onClick={() => remove.mutate()}
                 aria-label={`确认删除分类 ${info.displayName}`}
-                className="rounded-full px-3.5 py-1.5 text-sm font-medium text-white disabled:opacity-50"
-                style={{ background: "var(--expense)" }}
+                className="min-h-11 rounded-full px-3.5 py-1.5 text-callout font-medium text-[var(--on-accent)] disabled:opacity-50"
+                style={{ background: "var(--danger)" }}
               >
                 删除？历史交易移到未分类
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmingDelete(false)}
-                className="px-1 text-sm text-[var(--dim)]"
+                className="px-1 text-callout text-[var(--label-2)]"
               >
                 取消
               </button>
@@ -363,8 +363,8 @@ function CategoryBlock({
               type="button"
               disabled={busy}
               onClick={() => setConfirmingDelete(true)}
-              className="rounded-full px-3.5 py-1.5 text-sm text-[var(--dim)] disabled:opacity-50"
-              style={{ background: "var(--surface-alt)" }}
+              className="min-h-11 rounded-full px-3.5 py-1.5 text-callout text-[var(--label-2)] disabled:opacity-50"
+              style={{ background: "var(--surface-2)" }}
             >
               删除
             </button>
@@ -389,13 +389,13 @@ function CategoryBlock({
           {...FIELDS.createSubcategory.name}
           onChange={(e) => setNewSub(e.target.value)}
           placeholder="新小类名"
-          className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[15px] text-[var(--text)]"
+          className="min-h-11 min-w-0 flex-1 rounded-lg border border-[var(--separator)] bg-[var(--surface)] px-2 py-1.5 text-callout text-[var(--label)]"
         />
         <button
           type="button"
           disabled={busy || !newSub.trim()}
           onClick={() => addSub.mutate()}
-          className="shrink-0 rounded-full px-3.5 py-1.5 text-sm font-medium text-[var(--accent)] disabled:opacity-40"
+          className="min-h-11 shrink-0 rounded-full px-3.5 py-1.5 text-callout font-medium text-[var(--accent)] disabled:opacity-40"
           style={{ background: "var(--accent-soft)" }}
         >
           加小类
@@ -447,23 +447,23 @@ export function CategoryManager({ onBack }: { onBack: () => void }) {
           type="button"
           aria-label="返回"
           onClick={onBack}
-          className="glass press-scale flex h-11 w-11 items-center justify-center rounded-full text-[var(--text)]"
+          className="glass press-scale flex h-11 w-11 items-center justify-center rounded-full text-[var(--label)]"
         >
           <ChevronLeft size={22} aria-hidden />
         </button>
-        <p className="text-[17px] text-[var(--dim)]">预算 · 分类</p>
+        <p className="text-body text-[var(--label-2)]">预算 · 分类</p>
       </div>
 
-      <h1 className="mt-4 text-[34px] font-bold leading-tight text-[var(--text)]">
+      <h1 className="mt-4 text-title-l font-bold leading-tight text-[var(--label)]">
         分类管理
       </h1>
-      <p className="mt-1 text-sm leading-snug text-[var(--dim)]">
+      <p className="mt-1 text-callout leading-snug text-[var(--label-2)]">
         合并、删除、改名都会把历史交易一起迁移，统计随之重算；基础分类不能删除或合并掉，只能改显示名。
       </p>
       <ErrorNote message={error} />
 
       <section aria-label="新建大类" className="card mt-4 p-4">
-        <p className="text-[15px] font-medium text-[var(--text)]">新建大类</p>
+        <p className="text-callout font-medium text-[var(--label)]">新建大类</p>
         <div className="mt-2 flex items-center gap-2">
           <input
             aria-label="新大类名称"
@@ -471,14 +471,14 @@ export function CategoryManager({ onBack }: { onBack: () => void }) {
             {...FIELDS.createCategory.name}
             onChange={(e) => setNewCategory(e.target.value)}
             placeholder="比如 宠物、装修"
-            className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[15px] text-[var(--text)]"
+            className="min-h-11 min-w-0 flex-1 rounded-lg border border-[var(--separator)] bg-[var(--surface)] px-3 py-2 text-callout text-[var(--label)]"
           />
           <span className="relative inline-flex shrink-0">
             <select
               aria-label="新大类类型"
               value={newType}
               onChange={(e) => setNewType(e.target.value as "expense" | "income")}
-              className="cursor-pointer appearance-none rounded-full bg-[var(--surface-alt)] py-2 pl-3 pr-7 text-sm text-[var(--text)]"
+              className="min-h-11 cursor-pointer appearance-none rounded-full bg-[var(--surface-2)] py-2 pl-3 pr-7 text-callout text-[var(--label)]"
             >
               <option value="expense">支出</option>
               <option value="income">收入</option>
@@ -486,26 +486,26 @@ export function CategoryManager({ onBack }: { onBack: () => void }) {
             <ChevronDown
               size={14}
               aria-hidden
-              className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--dim)]"
+              className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--label-2)]"
             />
           </span>
           <button
             type="button"
             disabled={create.isPending || !newCategory.trim()}
             onClick={() => create.mutate()}
-            className="shrink-0 rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[var(--on-accent)] disabled:opacity-50"
+            className="min-h-11 shrink-0 rounded-full bg-[var(--accent)] px-4 py-2 text-callout font-semibold text-[var(--on-accent)] disabled:opacity-50"
           >
             新建
           </button>
         </div>
-        <p className="mt-2 text-[13px] text-[var(--dim)]">
+        <p className="mt-2 text-footnote text-[var(--label-2)]">
           账本自己也会在收件箱里提议新分类，你放行就建好；这里是手动入口。
         </p>
       </section>
 
       {groups.map((g) => (
         <div key={g.type} className="mt-6">
-          <h2 className="px-1 text-xl font-bold text-[var(--text)]">
+          <h2 className="px-1 text-title-2 font-bold text-[var(--label)]">
             {TYPE_TITLES[g.type]}
           </h2>
           <div className="mt-3 space-y-3">
@@ -521,38 +521,38 @@ export function CategoryManager({ onBack }: { onBack: () => void }) {
         </div>
       ))}
 
-      <h2 className="mt-8 px-1 text-xl font-bold text-[var(--text)]">
+      <h2 className="mt-8 px-1 text-title-2 font-bold text-[var(--label)]">
         它记住了什么
       </h2>
-      <p className="mt-1 px-1 text-[13px] leading-snug text-[var(--dim)]">
+      <p className="mt-1 px-1 text-footnote leading-snug text-[var(--label-2)]">
         你纠正过、放行过的分类都会记成规则，下次同商户、同物品自动套用（你的规则优先于通用规则）。删掉某条，它就不再按这条分。
       </p>
       <section aria-label="我的分类规则" className="card mt-3 overflow-hidden">
         {rules.isPending && <div className="skeleton m-4 h-20" />}
         {rules.data && rules.data.rules.length === 0 && (
-          <p className="px-4 py-6 text-sm text-[var(--dim)]">
+          <p className="min-h-11 px-4 py-6 text-callout text-[var(--label-2)]">
             还没有记住任何规则。在收件箱里改一次分类，或者放行一笔，它就开始记了。
           </p>
         )}
         {rules.data && rules.data.rules.length > 0 && (
           <ul className="ios-list ios-list-plain">
             {rules.data.rules.map((r) => (
-              <li key={r.id} className="flex items-center gap-3 px-4 py-3">
+              <li key={r.id} className="min-h-11 flex items-center gap-3 px-4 py-3">
                 <span
-                  className="shrink-0 rounded-full px-2.5 py-1 text-xs font-medium"
+                  className="min-h-11 shrink-0 rounded-full px-2.5 py-1 text-caption font-medium"
                   style={{
-                    background: "var(--surface-alt)",
-                    color: "var(--text)",
+                    background: "var(--surface-2)",
+                    color: "var(--label)",
                   }}
                 >
                   {RULE_KIND_LABELS[r.kind]}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] text-[var(--text)]">
+                  <span className="block truncate text-callout text-[var(--label)]">
                     「{r.pattern}」→ {labelFor(r.category)}
                     {r.subcategory ? ` · ${r.subcategory}` : ""}
                   </span>
-                  <span className="mt-0.5 block text-[13px] text-[var(--dim)]">
+                  <span className="mt-0.5 block text-footnote text-[var(--label-2)]">
                     {r.source === "correction" ? "来自你的纠正" : "来自放行学习"}
                   </span>
                 </span>
@@ -561,8 +561,8 @@ export function CategoryManager({ onBack }: { onBack: () => void }) {
                   disabled={deleteRule.isPending}
                   onClick={() => deleteRule.mutate(r.id)}
                   aria-label={`删除规则 ${r.pattern}`}
-                  className="press-scale shrink-0 rounded-full p-2 text-[var(--dim)] disabled:opacity-50"
-                  style={{ background: "var(--surface-alt)" }}
+                  className="press-scale shrink-0 rounded-full p-2 text-[var(--label-2)] disabled:opacity-50"
+                  style={{ background: "var(--surface-2)" }}
                 >
                   <Trash2 size={16} aria-hidden />
                 </button>

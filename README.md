@@ -12,14 +12,7 @@ JLedger 住在用户的个人 AI agent（Muse Space）里：对话/小票照片/
 
 ## 界面
 
-| 总览 | 收件箱 | 分类下钻 |
-|---|---|---|
-| ![总览](docs/screenshots/01-overview.svg) | ![收件箱](docs/screenshots/02-inbox.svg) | ![分类下钻](docs/screenshots/03-category.svg) |
-| 流水 | 预算 | 净值 |
-| ![流水](docs/screenshots/04-flow.svg) | ![预算](docs/screenshots/05-budget.svg) | ![净值](docs/screenshots/06-networth.svg) |
-
-截图为脱敏演示数据。
-
+界面规格唯一真相源：[docs/design-spec.md](docs/design-spec.md)（v1.0）。旧版截图已归档至 `docs/design/archive/`（已过时，仅供参考）；新版脱敏截图待补。
 ## 功能
 - 五页 iOS 26 Liquid Glass 界面：总览 / 收件箱 / 流水 / 预算 / 净值 + 分类下钻
 - 三层记录：大类 → 小类 → 逐件明细（税费单列，明细对平才放行）

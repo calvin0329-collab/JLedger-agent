@@ -13,7 +13,7 @@
 //  - Categories come from the fixed taxonomy in constants.ts.
 
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
-import { and, asc, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, like, lt, sql } from "drizzle-orm";
 import * as schema from "./schema";
 import {
 ACCOUNT_KINDS,
@@ -31,8 +31,10 @@ TX_TYPES,
 categoriesForType,
 classifyLineItem,
 isAssetKind,
+isLegacyDiningSubcategory,
 keywordCategorySuggestion,
 specificContentSuggestion,
+suggestDiningSubcategory,
 suggestSubcategory,
 type AccountKind,
 type DomainSignal,
@@ -48,6 +50,7 @@ const TX_QUERY_KEYS = [
   ["pending"],
   ["recentConfirmed"],
   ["overview"],
+  ["incomeTx"],
   ["flow"],
   ["merchantSummary"],
   ["categoryDetail"],
@@ -63,6 +66,7 @@ const TAXONOMY_QUERY_KEYS = [
   ["pending"],
   ["recentConfirmed"],
   ["overview"],
+  ["incomeTx"],
   ["flow"],
   ["merchantSummary"],
   ["categoryDetail"],
@@ -311,10 +315,10 @@ function displayOf(tax: TaxonomyData, category: string): string {
   return tax.byName.get(category)?.displayName ?? category;
 }
 
-const NEON_TAXONOMY_SETTING = "neon_taxonomy_v1";
+const DESIGN_REVIEW_TAXONOMY_SETTING = "design_review_taxonomy_v1";
 
 /**
- * One-time taxonomy upgrade for databases seeded before the Neon
+ * One-time taxonomy upgrade for databases seeded before the design-review
  * scheme: inserts Kids & Education (before Uncategorized, shifting
  * later categories down), adds the new subcategories, and unifies
  * Shopping's children's-clothing subcategory as 儿童服饰 (renaming /
@@ -323,8 +327,8 @@ const NEON_TAXONOMY_SETTING = "neon_taxonomy_v1";
  * never removed or demoted. A settings flag makes this run once, so
  * a subcategory the user later deletes is not resurrected.
  */
-async function ensureNeonTaxonomy(ctx: Ctx): Promise<void> {
-  if ((await getSetting(ctx, NEON_TAXONOMY_SETTING)) === "1") return;
+async function ensureDesignReviewTaxonomy(ctx: Ctx): Promise<void> {
+  if ((await getSetting(ctx, DESIGN_REVIEW_TAXONOMY_SETTING)) === "1") return;
   const db = ctx.db<typeof schema>();
   const cats = await db.select().from(schema.categories);
   const kids = cats.find((c) => c.name === "Kids & Education");
@@ -403,7 +407,7 @@ async function ensureNeonTaxonomy(ctx: Ctx): Promise<void> {
     }
   }
 
-  await setSetting(ctx, NEON_TAXONOMY_SETTING, "1");
+  await setSetting(ctx, DESIGN_REVIEW_TAXONOMY_SETTING, "1");
 }
 
 const ZH_DISPLAY_NAMES_SETTING = "zh_display_names_v1";
@@ -431,9 +435,91 @@ async function ensureZhDisplayNames(ctx: Ctx): Promise<void> {
   await setSetting(ctx, ZH_DISPLAY_NAMES_SETTING, "1");
 }
 
+const DINING_MEAL_TAXONOMY_SETTING = "dining_meal_taxonomy_v1";
+
+/**
+ * One-time taxonomy upgrade for the meal scheme (owner, 2026-12-20):
+ * Dining's selectable subcategories become the meals
+ * （早餐/早茶/午餐/晚餐/夜宵/下午茶/咖啡奶茶/孩子午餐） and the abolished
+ * kind buckets （正餐/快餐/小吃甜点/外卖） leave the picker; Shopping
+ * gains 甜品 (sweets bought as goods). Transactions are NOT
+ * touched here — a historical row still carrying 正餐 keeps bucketing
+ * under its stored value until a meal is assigned (the dated
+ * migration action moves the rows the owner named). Learned rules that
+ * point at an abolished Dining bucket lose just the subcategory, so
+ * they can never suggest a kind again; item rules for abolished
+ * buckets are dropped outright. A settings flag makes this run once,
+ * so a meal subcategory the user later deletes is not resurrected.
+ */
+async function ensureDiningMealTaxonomy(ctx: Ctx): Promise<void> {
+  if ((await getSetting(ctx, DINING_MEAL_TAXONOMY_SETTING)) === "1") return;
+  const db = ctx.db<typeof schema>();
+  const diningSubs = await db
+    .select()
+    .from(schema.subcategories)
+    .where(eq(schema.subcategories.category, "Dining"));
+  for (const s of diningSubs) {
+    if (isLegacyDiningSubcategory("Dining", s.name)) {
+      await db
+        .delete(schema.subcategories)
+        .where(eq(schema.subcategories.id, s.id));
+    }
+  }
+  const mealSubs = SUBCATEGORIES["Dining"] ?? [];
+  for (let i = 0; i < mealSubs.length; i++) {
+    const name = mealSubs[i] ?? "";
+    const existing = diningSubs.find((s) => s.name === name);
+    if (existing) {
+      if (existing.sort !== i || existing.isSystem !== 1) {
+        await db
+          .update(schema.subcategories)
+          .set({ sort: i, isSystem: 1 })
+          .where(eq(schema.subcategories.id, existing.id));
+      }
+    } else {
+      await db.insert(schema.subcategories).values({
+        category: "Dining",
+        name,
+        sort: i,
+        isSystem: 1,
+      });
+    }
+  }
+  const shoppingSubs = await db
+    .select()
+    .from(schema.subcategories)
+    .where(eq(schema.subcategories.category, "Shopping"));
+  if (!shoppingSubs.some((s) => s.name === "甜品")) {
+    await db.insert(schema.subcategories).values({
+      category: "Shopping",
+      name: "甜品",
+      sort: shoppingSubs.reduce((m, s) => Math.max(m, s.sort), -1) + 1,
+      isSystem: 1,
+    });
+  }
+  const diningRules = await db
+    .select()
+    .from(schema.classificationRules)
+    .where(eq(schema.classificationRules.category, "Dining"));
+  for (const r of diningRules) {
+    if (!isLegacyDiningSubcategory("Dining", r.subcategory)) continue;
+    if (r.kind === "item") {
+      await db
+        .delete(schema.classificationRules)
+        .where(eq(schema.classificationRules.id, r.id));
+    } else {
+      await db
+        .update(schema.classificationRules)
+        .set({ subcategory: "" })
+        .where(eq(schema.classificationRules.id, r.id));
+    }
+  }
+  await setSetting(ctx, DINING_MEAL_TAXONOMY_SETTING, "1");
+}
+
 /** Seeds the 15 base categories + their subcategories from constants.ts
  * the first time the taxonomy is read, and upgrades older databases to
- * the Neon taxonomy. Existing transactions keep their category
+ * the design-review taxonomy. Existing transactions keep their category
  * strings — the seed uses exactly those names. */
 async function ensureTaxonomySeeded(ctx: Ctx): Promise<void> {
   const db = ctx.db<typeof schema>();
@@ -441,8 +527,9 @@ async function ensureTaxonomySeeded(ctx: Ctx): Promise<void> {
     .select({ n: sql<number>`count(*)` })
     .from(schema.categories);
   if ((existing[0]?.n ?? 0) > 0) {
-    await ensureNeonTaxonomy(ctx);
+    await ensureDesignReviewTaxonomy(ctx);
     await ensureZhDisplayNames(ctx);
+    await ensureDiningMealTaxonomy(ctx);
     return;
   }
   let sort = 0;
@@ -473,8 +560,9 @@ async function ensureTaxonomySeeded(ctx: Ctx): Promise<void> {
       }
     }
   }
-  await setSetting(ctx, NEON_TAXONOMY_SETTING, "1");
+  await setSetting(ctx, DESIGN_REVIEW_TAXONOMY_SETTING, "1");
   await setSetting(ctx, ZH_DISPLAY_NAMES_SETTING, "1");
+  await setSetting(ctx, DINING_MEAL_TAXONOMY_SETTING, "1");
 }
 
 async function loadTaxonomy(ctx: Ctx): Promise<TaxonomyData> {
@@ -525,6 +613,10 @@ function taxIsValidLineItemSubcategory(
   subcategory: string,
 ): boolean {
   if (subcategory === TAX_SUBCATEGORY) return true;
+  // A historical Dining receipt may still carry an abolished kind
+  // bucket on its lines; keeping that stored value is always valid,
+  // it just is not offered or suggested for anything new.
+  if (isLegacyDiningSubcategory(category, subcategory)) return true;
   return taxIsValidSubcategory(tax, category, subcategory);
 }
 
@@ -544,7 +636,14 @@ function assertSubcategory(
   tax: TaxonomyData,
   category: string,
   subcategory: string,
+  opts?: { allowLegacyDining?: boolean },
 ) {
+  if (
+    opts?.allowLegacyDining &&
+    isLegacyDiningSubcategory(category, subcategory)
+  ) {
+    return;
+  }
   if (!taxIsValidSubcategory(tax, category, subcategory)) {
     throw new Error(
       `Subcategory "${subcategory}" is not valid for category "${category}"`,
@@ -612,9 +711,9 @@ async function learnRule(
 
 /**
  * Multi-purpose merchants must not be learned as a blanket merchant
- * rule: A membership club spans lessons, dues, dining and clothing, and
+ * rule: A club merchant spans lessons, dues, dining and clothing, and
  * Costco spans groceries and the food court. Their entries classify
- * by content (Neon rules / note) every time.
+ * by content (design-review rules / note) every time.
  */
 function shouldLearnMerchantRule(merchant: string): boolean {
   const key = normalizeKey(merchant);
@@ -777,8 +876,8 @@ async function detectProposal(
 
 /**
  * The smart classification suggestion. Priority: the caller's explicit
- * category > Neon content rules (Club sub-venues, kids' education,
- * bank penalties, school lunch provider) > my learned rules (merchant, then
+ * category > club content rules (Club sub-venues, kids' education,
+ * bank penalties, school lunch program) > my learned rules (merchant, then
  * keyword) > my approval history for the same merchant > generic
  * keyword rules > a restrained new-category proposal > no confident
  * guess (stays Uncategorized, flagged low confidence). An explicit
@@ -795,8 +894,26 @@ async function smartSuggest(
     note: string;
     amountCents: number;
     category: string | null;
+    time?: string | null;
   },
 ): Promise<Suggestion> {
+  // Dining's subcategory is the meal, decided by this transaction's
+  // note and time — never carried over from a learned rule or the
+  // merchant's history (the same restaurant is 早茶 one day and 晚餐
+  // the next), and never an abolished kind bucket. A still-valid
+  // custom Dining subcategory from a rule is kept only when the meal
+  // itself cannot be told.
+  const diningSub = (category: string, fallback: string): string => {
+    if (category !== "Dining") return fallback;
+    return (
+      suggestDiningSubcategory(args.merchant, args.note, args.time) ||
+      (fallback !== "" &&
+      taxIsValidSubcategory(tax, category, fallback) &&
+      !isLegacyDiningSubcategory(category, fallback)
+        ? fallback
+        : "")
+    );
+  };
   if (args.category !== null && args.category !== "Uncategorized") {
     return {
       category: args.category,
@@ -820,11 +937,12 @@ async function smartSuggest(
   const merchantKey = normalizeKey(args.merchant);
   const combined = `${args.merchant} ${args.note}`.toLowerCase();
 
-  // 0) Neon content rules — what was bought decides, not the merchant.
+  // 0) club content rules — what was bought decides, not the merchant.
   const specific = specificContentSuggestion(
     args.merchant,
     args.note,
     args.amountCents,
+    args.time,
   );
   if (specific && tax.byName.has(specific.category)) {
     return {
@@ -841,11 +959,12 @@ async function smartSuggest(
   if (merchantKey) {
     const exact = rules.merchant.get(merchantKey);
     if (exact && tax.byName.has(exact.category)) {
+      const sub = diningSub(exact.category, exact.subcategory);
       return {
         category: exact.category,
-        subcategory: exact.subcategory,
+        subcategory: sub,
         confidence: "high",
-        basis: `按你上次的规则分到 ${displayOf(tax, exact.category)}${exact.subcategory ? ` · ${exact.subcategory}` : ""}`,
+        basis: `按你上次的规则分到 ${displayOf(tax, exact.category)}${sub ? ` · ${sub}` : ""}`,
         source: "rule",
         ...NO_PROPOSAL,
       };
@@ -856,11 +975,12 @@ async function smartSuggest(
         (merchantKey.includes(pattern) || pattern.includes(merchantKey)) &&
         tax.byName.has(rule.category)
       ) {
+        const sub = diningSub(rule.category, rule.subcategory);
         return {
           category: rule.category,
-          subcategory: rule.subcategory,
+          subcategory: sub,
           confidence: "high",
-          basis: `按你给「${pattern}」定的规则分到 ${displayOf(tax, rule.category)}${rule.subcategory ? ` · ${rule.subcategory}` : ""}`,
+          basis: `按你给「${pattern}」定的规则分到 ${displayOf(tax, rule.category)}${sub ? ` · ${sub}` : ""}`,
           source: "rule",
           ...NO_PROPOSAL,
         };
@@ -874,11 +994,12 @@ async function smartSuggest(
       combined.includes(rule.pattern) &&
       tax.byName.has(rule.category)
     ) {
+      const sub = diningSub(rule.category, rule.subcategory);
       return {
         category: rule.category,
-        subcategory: rule.subcategory,
+        subcategory: sub,
         confidence: "high",
-        basis: `按你的规则「${rule.pattern}」分到 ${displayOf(tax, rule.category)}${rule.subcategory ? ` · ${rule.subcategory}` : ""}`,
+        basis: `按你的规则「${rule.pattern}」分到 ${displayOf(tax, rule.category)}${sub ? ` · ${sub}` : ""}`,
         source: "rule",
         ...NO_PROPOSAL,
       };
@@ -913,27 +1034,28 @@ async function smartSuggest(
       if (!best || v.n > best.n) best = v;
     }
     if (best && tax.byName.has(best.category)) {
+      const sub = diningSub(best.category, best.subcategory);
       return {
         category: best.category,
-        subcategory: best.subcategory,
+        subcategory: sub,
         confidence: best.n >= 2 ? "high" : "medium",
         basis:
           best.n >= 2
-            ? `这个商户你之前的 ${best.n} 笔都分到 ${displayOf(tax, best.category)}${best.subcategory ? ` · ${best.subcategory}` : ""}`
-            : `按这个商户上次的分法分到 ${displayOf(tax, best.category)}${best.subcategory ? ` · ${best.subcategory}` : ""}`,
+            ? `这个商户你之前的 ${best.n} 笔都分到 ${displayOf(tax, best.category)}${sub ? ` · ${sub}` : ""}`
+            : `按这个商户上次的分法分到 ${displayOf(tax, best.category)}${sub ? ` · ${sub}` : ""}`,
         source: "history",
         ...NO_PROPOSAL,
       };
     }
   }
   // 4) generic keyword rules
-  const kw = keywordCategorySuggestion(args.merchant, args.note);
+  const kw = keywordCategorySuggestion(args.merchant, args.note, args.time);
   if (kw && tax.byName.has(kw.category)) {
     return {
       category: kw.category,
       subcategory:
         kw.subcategory ||
-        suggestSubcategory(kw.category, args.merchant, args.note),
+        suggestSubcategory(kw.category, args.merchant, args.note, args.time),
       confidence: kw.confidence,
       basis: kw.basis,
       source: "keyword",
@@ -988,6 +1110,10 @@ function withLineItemDefaults(
   category: string,
   items: LineItem[],
 ): LineItem[] {
+  // Dining lines are never classified by name (the meal is decided
+  // once for the whole receipt in reconcileDetail), and a historical
+  // receipt's stored line subcategories are preserved as-is.
+  if (category === "Dining") return items;
   return items.map((item) => {
     // A subcategory that is not valid for this category (stale taxonomy
     // after a category change) is reset, then re-derived.
@@ -1015,6 +1141,17 @@ function withLineItemDefaults(
  *    the merchant/note keyword suggestion.
  * A non-empty row subcategory on an item-less transaction is an explicit
  * choice and is never overridden.
+ *
+ * Dining is the meal exception (owner, 2026-12-20): the whole receipt —
+ * dishes, 茶位， HST and tip lines alike — carries ONE meal subcategory
+ * （早餐/早茶/午餐/晚餐/夜宵/下午茶/咖啡奶茶/孩子午餐）, decided by an
+ * explicitly chosen meal first, then a uniform meal already on the
+ * lines, then the note/time classifier. No meal signal = "" （待确认）,
+ * never a dish-kind fallback and never a 税费 bucket. Historical rows
+ * still carrying an abolished kind bucket （正餐/快餐/小吃甜点/外卖） are
+ * preserved exactly as stored — row and lines — until a meal is
+ * explicitly assigned; `stripLegacyDining` (new entries only) drops
+ * kind labels a caller still sends instead of filing by them.
  */
 function reconcileDetail(args: {
   tax: TaxonomyData;
@@ -1024,7 +1161,87 @@ function reconcileDetail(args: {
   lineItems: LineItem[];
   merchant: string;
   note: string;
+  time?: string | null;
+  /** The subcategory was explicitly chosen by the user in this edit
+   * (including explicitly clearing it to ""). */
+  explicitSubcategory?: boolean;
+  /** New-entry path: abolished Dining kind labels are dropped, not kept. */
+  stripLegacyDining?: boolean;
 }): { subcategory: string; lineItems: LineItem[] } {
+  if (args.category === "Dining") {
+    const items = args.lineItems;
+    const unify = (meal: string) => ({
+      subcategory: meal,
+      lineItems: items.map((i) => ({ ...i, subcategory: meal })),
+    });
+    const passed = args.subcategory;
+    // An explicitly cleared meal stays cleared (lines blank with it).
+    if (args.explicitSubcategory && passed === "") return unify("");
+    // A chosen meal (or any still-valid Dining subcategory) unifies
+    // the whole receipt under it.
+    if (
+      passed !== "" &&
+      taxIsValidSubcategory(args.tax, "Dining", passed) &&
+      !isLegacyDiningSubcategory("Dining", passed)
+    ) {
+      return unify(passed);
+    }
+    const hasLegacyItems = items.some((i) =>
+      isLegacyDiningSubcategory("Dining", i.subcategory),
+    );
+    // A historical row's stored kind bucket is kept until a meal is
+    // assigned — approval, note edits and the sweep never wash it.
+    if (
+      isLegacyDiningSubcategory("Dining", passed) &&
+      !args.stripLegacyDining
+    ) {
+      return { subcategory: passed, lineItems: items };
+    }
+    // Lines already uniformly labelled with one meal keep it (the
+    // tax/blank lines join that meal).
+    const distinct = new Set(
+      items
+        .map((i) => i.subcategory)
+        .filter((s) => s !== "" && s !== TAX_SUBCATEGORY),
+    );
+    const only = distinct.size === 1 ? ([...distinct][0] ?? "") : "";
+    if (
+      only !== "" &&
+      taxIsValidSubcategory(args.tax, "Dining", only) &&
+      !isLegacyDiningSubcategory("Dining", only)
+    ) {
+      return unify(only);
+    }
+    if (hasLegacyItems && !args.stripLegacyDining) {
+      // Historical split receipt （快餐 + 咖啡奶茶 + 税费）: preserve the
+      // stored split; the row derives from the lines as before.
+      return {
+        subcategory: distinct.size === 1 ? only : "",
+        lineItems: items,
+      };
+    }
+    const meal = suggestDiningSubcategory(
+      args.merchant,
+      args.note,
+      args.time,
+    );
+    if (meal !== "") return unify(meal);
+    // No meal can be told: blank （待确认）. Kind/tax labels a caller
+    // still sent on a new entry do not survive as buckets.
+    return {
+      subcategory: "",
+      lineItems: items.map((i) => ({
+        ...i,
+        subcategory:
+          i.subcategory !== "" &&
+          i.subcategory !== TAX_SUBCATEGORY &&
+          taxIsValidSubcategory(args.tax, "Dining", i.subcategory) &&
+          !isLegacyDiningSubcategory("Dining", i.subcategory)
+            ? i.subcategory
+            : "",
+      })),
+    };
+  }
   const lineItems = withLineItemDefaults(
     args.tax,
     args.rules,
@@ -1040,7 +1257,12 @@ function reconcileDetail(args: {
     );
     subcategory = distinct.size === 1 ? ([...distinct][0] ?? "") : "";
   } else if (subcategory === "") {
-    subcategory = suggestSubcategory(args.category, args.merchant, args.note);
+    subcategory = suggestSubcategory(
+      args.category,
+      args.merchant,
+      args.note,
+      args.time,
+    );
   }
   return { subcategory, lineItems };
 }
@@ -1064,6 +1286,7 @@ async function resolveDetail(
     lineItems: LineItem[];
     merchant: string;
     note: string;
+    time?: string | null;
   },
 ): Promise<{
   category: string;
@@ -1077,6 +1300,7 @@ async function resolveDetail(
     note: args.note,
     amountCents: args.amountCents,
     category: args.category,
+    time: args.time,
   });
   const category = suggestion.category ?? args.category;
   assertCategoryForType(tax, args.type, category);
@@ -1089,6 +1313,8 @@ async function resolveDetail(
     lineItems: args.lineItems,
     merchant: args.merchant,
     note: args.note,
+    time: args.time,
+    stripLegacyDining: true,
   });
   assertSubcategory(tax, category, subcategory);
   assertLineItems(tax, category, lineItems, args.amountCents);
@@ -1164,6 +1390,7 @@ async function approveRow(ctx: Ctx, row: TxRow): Promise<void> {
       note: row.note,
       amountCents: row.amountCents,
       category: row.category,
+      time: row.time,
     });
     if (suggestion.category) {
       category = suggestion.category;
@@ -1179,8 +1406,11 @@ async function approveRow(ctx: Ctx, row: TxRow): Promise<void> {
     lineItems: parseLineItems(row.lineItems ?? "[]"),
     merchant: row.merchant,
     note: row.note,
+    time: row.time,
   });
-  assertSubcategory(tax, category, detail.subcategory);
+  assertSubcategory(tax, category, detail.subcategory, {
+    allowLegacyDining: true,
+  });
   assertLineItems(tax, category, detail.lineItems, row.amountCents);
   await db
     .update(schema.transactions)
@@ -1199,7 +1429,10 @@ async function approveRow(ctx: Ctx, row: TxRow): Promise<void> {
       "merchant",
       row.merchant,
       category,
-      detail.subcategory,
+      // An abolished Dining kind bucket is never learned as a rule.
+      isLegacyDiningSubcategory(category, detail.subcategory)
+        ? ""
+        : detail.subcategory,
       "approval",
     );
   }
@@ -1373,6 +1606,7 @@ async function generateTidyProposals(
       note: row.note,
       amountCents: row.amountCents,
       category: null,
+      time: row.time,
     });
     if (
       s.category &&
@@ -1473,7 +1707,7 @@ async function generateTidyProposals(
 export const Actions = {
   submitForReview: defineAction({
     description:
-      "Pushes a chat-parsed or receipt-parsed transaction into the review inbox as a pending entry; it counts nowhere until the user approves it in the ledger. A refund offset is a negative expense in the original category/subcategory (send amountCents negative, or a positive amount with isRefund/refund=true; line items may be negative or positive magnitudes) and never counts as income. When the category is left as Uncategorized, the smart suggestion engine (Neon content rules for Club sub-venues and kids' education > learned rules > approval history > generic keywords) classifies it and records its confidence and basis on the entry; when no existing category fits it may attach a new-category/new-subcategory proposal that the user's approval then creates. Callers may also pass proposedCategory/proposedSubcategory explicitly.",
+      "Pushes a chat-parsed or receipt-parsed transaction into the review inbox as a pending entry; it counts nowhere until the user approves it in the ledger. A refund offset is a negative expense in the original category/subcategory (send amountCents negative, or a positive amount with isRefund/refund=true; line items may be negative or positive magnitudes) and never counts as income. Dining is classified by meal, never dish kind: subcategory is one of 早餐/早茶/午餐/晚餐/夜宵/下午茶/咖啡奶茶/孩子午餐 (from the note's meal word, else the time; 早茶/下午茶 only when stated), and every line item of a Dining receipt — dishes, HST and tip alike — carries that one meal subcategory, so send the meal as the row subcategory and leave line subcategories blank or set them all to the meal. Dessert Shop macarons / sweets bought for the kids are Shopping · 甜品, not Dining. When the category is left as Uncategorized, the smart suggestion engine (content rules for Club sub-venues, kids' education and Dessert Shop sweets > learned rules > approval history > generic keywords) classifies it and records its confidence and basis on the entry; when no existing category fits it may attach a new-category/new-subcategory proposal that the user's approval then creates. Callers may also pass proposedCategory/proposedSubcategory explicitly.",
     request: z.object({
       ...txInput,
       source: z.string().max(40).default("chat"),
@@ -1568,7 +1802,7 @@ export const Actions = {
 
   addTransaction: defineAction({
     description:
-      "Adds a confirmed transaction (expense, income, or transfer) directly to the ledger. A refund offset is a negative expense in the original category/subcategory (amountCents negative, or positive with isRefund/refund=true), never income.",
+      "Adds a confirmed transaction (expense, income, or transfer) directly to the ledger. A refund offset is a negative expense in the original category/subcategory (amountCents negative, or positive with isRefund/refund=true), never income. Dining subcategory is the meal （早餐/早茶/午餐/晚餐/夜宵/下午茶/咖啡奶茶/孩子午餐）, never a dish kind, and all of a Dining receipt's line items (HST and tip included) carry that one meal; sweets bought as goods are Shopping · 甜品.",
     request: z.object(txInput),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
@@ -1611,12 +1845,17 @@ export const Actions = {
 
   suggestCategory: defineAction({
     description:
-      "Smart classification suggestion for a would-be transaction: returns the category/subcategory to use, the confidence (high/medium/low), the basis in words, and — when no existing category fits but the same kind of expense keeps appearing — a proposed new category or subcategory for the user to approve. Priority: an explicitly given category (never overridden) > Neon content rules (club lessons/dues, kids' education, bank NSF fees, school lunch provider staying Dining) > the user's learned rules > their approval history for the merchant > generic keyword rules. Null category means no confident suggestion; the entry stays Uncategorized.",
+      "Smart classification suggestion for a would-be transaction: returns the category/subcategory to use, the confidence (high/medium/low), the basis in words, and — when no existing category fits but the same kind of expense keeps appearing — a proposed new category or subcategory for the user to approve. Priority: an explicitly given category (never overridden) > content rules (club lessons/dues/restaurant/shop, kids' education, bank NSF fees, school lunch program staying Dining · 孩子午餐， sweets bought as goods going to Shopping · 甜品） > the user's learned rules > their approval history for the merchant > generic keyword rules. Dining's subcategory is always the meal （早餐/早茶/午餐/晚餐/夜宵/下午茶/咖啡奶茶/孩子午餐） from the note's meal word or the optional time (HH:MM) — pass time when known; 早茶/下午茶 are never guessed from the clock, and an untellable meal returns an empty subcategory. Null category means no confident suggestion; the entry stays Uncategorized.",
     request: z.object({
       type: z.enum(TX_TYPES),
       merchant: z.string().max(120).default(""),
       note: z.string().max(500).default(""),
       category: z.string().max(40).nullable().default(null),
+      time: z
+        .string()
+        .regex(/^\d{2}:\d{2}$/)
+        .nullable()
+        .default(null),
       amountCents: z
         .number()
         .int()
@@ -1649,6 +1888,7 @@ export const Actions = {
         note: args.note,
         amountCents: args.amountCents,
         category: args.category,
+        time: args.time,
       });
       const category = suggestion.category;
       return {
@@ -1657,7 +1897,12 @@ export const Actions = {
           category !== null
             ? suggestion.subcategory !== ""
               ? suggestion.subcategory
-              : suggestSubcategory(category, args.merchant, args.note)
+              : suggestSubcategory(
+                  category,
+                  args.merchant,
+                  args.note,
+                  args.time,
+                )
             : "",
         source: suggestion.source,
         confidence: suggestion.confidence,
@@ -1682,6 +1927,37 @@ export const Actions = {
         out[c.name] = [...taxSubcategories(tax, c.name)];
       }
       return { subcategories: out };
+    },
+  }),
+
+  recategorizeAlcoholTransactions: defineAction({
+    description:
+      "Moves expense transactions whose merchant is LCBO out of Groceries or Uncategorized into the 酒水 category, in place (rows are never deleted or duplicated, pending rows stay pending). Idempotent — rows already in 酒水 or explicitly categorized otherwise are untouched, and a second run updates nothing.",
+    request: z.object({}),
+    response: z.object({ updated: z.number() }),
+    async handler(ctx): Promise<{ updated: number }> {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.transactions)
+        .where(
+          and(
+            eq(schema.transactions.type, "expense"),
+            inArray(schema.transactions.category, [
+              "Groceries",
+              "Uncategorized",
+            ]),
+            like(schema.transactions.merchant, "%LCBO%"),
+          ),
+        );
+      for (const row of rows) {
+        await db
+          .update(schema.transactions)
+          .set({ category: "酒水" })
+          .where(eq(schema.transactions.id, row.id));
+      }
+      if (rows.length > 0) ctx.invalidateQueries({ queryKeys: TX_QUERY_KEYS });
+      return { updated: rows.length };
     },
   }),
 
@@ -1725,10 +2001,20 @@ export const Actions = {
         const nextCategory = args.category ?? row.category;
         assertCategoryForType(tax, row.type, nextCategory);
         let nextSubcategory = args.subcategory ?? (row.subcategory ?? "");
-        if (!taxIsValidSubcategory(tax, nextCategory, nextSubcategory)) {
+        if (
+          !taxIsValidSubcategory(tax, nextCategory, nextSubcategory) &&
+          !(
+            // Keeping a historical Dining row's stored kind bucket is
+            // fine; newly choosing one is not (it washes to "").
+            args.subcategory === undefined &&
+            isLegacyDiningSubcategory(nextCategory, nextSubcategory)
+          )
+        ) {
           nextSubcategory = "";
         }
-        assertSubcategory(tax, nextCategory, nextSubcategory);
+        assertSubcategory(tax, nextCategory, nextSubcategory, {
+          allowLegacyDining: true,
+        });
         await db
           .update(schema.transactions)
           .set({
@@ -1746,7 +2032,9 @@ export const Actions = {
             "merchant",
             row.merchant,
             nextCategory,
-            nextSubcategory,
+            isLegacyDiningSubcategory(nextCategory, nextSubcategory)
+              ? ""
+              : nextSubcategory,
             "correction",
           );
         }
@@ -1789,7 +2077,7 @@ export const Actions = {
 
   approveAllTransactions: defineAction({
     description:
-      "Approves every pending inbox transaction in one pass, with the same auto-subdivision as a single approval. Rows whose line items do not sum to the transaction total cannot be approved and are reported back as skipped (id + merchant) so the user can fix them first.",
+      "Approves pending inbox transactions in one pass, with the same auto-subdivision as a single approval. Rows whose line items do not sum to the transaction total, and rows carrying a new-category/subcategory proposal, never take part in approve-all (design-spec §6.2): they stay pending for individual review and are reported back as skipped (id + merchant).",
     request: z.object({}),
     response: z.object({
       approved: z.number(),
@@ -1810,6 +2098,10 @@ export const Actions = {
       let approved = 0;
       const skipped: { id: number; merchant: string }[] = [];
       for (const row of rows) {
+        if (row.proposedCategory || row.proposedSubcategory) {
+          skipped.push({ id: row.id, merchant: row.merchant });
+          continue;
+        }
         try {
           await approveRow(ctx, row);
           approved += 1;
@@ -1875,6 +2167,7 @@ export const Actions = {
             note: row.note,
             amountCents: row.amountCents,
             category: row.category,
+            time: row.time,
           });
           if (suggestion.category) category = suggestion.category;
         }
@@ -1887,6 +2180,7 @@ export const Actions = {
           lineItems: items,
           merchant: row.merchant,
           note: row.note,
+          time: row.time,
         });
         if (!taxIsValidSubcategory(tax, category, subcategory)) continue;
         const itemsChanged =
@@ -1999,6 +2293,7 @@ export const Actions = {
           note: nextNote,
           amountCents: args.amountCents ?? current.amountCents,
           category: null,
+          time: current.time,
         });
         nextCategory = suggestion.category ?? current.category;
       } else {
@@ -2018,15 +2313,37 @@ export const Actions = {
       // Subcategory: explicit wins; a category change clears an
       // incompatible subcategory; otherwise an empty one may pick up the
       // keyword suggestion for the (possibly edited) merchant/note.
+      // A historical Dining receipt still split by abolished kind
+      // buckets keeps its stored split on unrelated edits — only an
+      // explicitly assigned meal replaces it.
+      const currentItems = parseLineItems(current.lineItems ?? "[]");
+      const legacyDiningSplit =
+        nextCategory === "Dining" &&
+        !categoryChanged &&
+        currentItems.some((i) =>
+          isLegacyDiningSubcategory("Dining", i.subcategory),
+        );
       let nextSubcategory: string;
       if (args.subcategory !== undefined) {
         nextSubcategory = args.subcategory;
+      } else if (legacyDiningSplit) {
+        nextSubcategory = current.subcategory;
       } else if (categoryChanged) {
         nextSubcategory = taxIsValidSubcategory(tax, nextCategory, current.subcategory)
           ? current.subcategory
-          : suggestSubcategory(nextCategory, nextMerchant, nextNote);
+          : suggestSubcategory(
+              nextCategory,
+              nextMerchant,
+              nextNote,
+              current.time,
+            );
       } else if (current.subcategory === "") {
-        nextSubcategory = suggestSubcategory(nextCategory, nextMerchant, nextNote);
+        nextSubcategory = suggestSubcategory(
+          nextCategory,
+          nextMerchant,
+          nextNote,
+          current.time,
+        );
       } else {
         nextSubcategory = current.subcategory;
       }
@@ -2043,20 +2360,29 @@ export const Actions = {
       // A transaction with line items derives its row subcategory from
       // them (the same rule as entry and approval), so the stored value
       // can never contradict the items the totals are computed from.
-      if (effectiveLineItems.length > 0) {
+      // Dining instead unifies the whole receipt under the chosen (or
+      // note/time-derived) meal, HST and tip lines included.
+      if (effectiveLineItems.length > 0 || nextCategory === "Dining") {
         const derived = reconcileDetail({
           tax,
           rules,
           category: nextCategory,
-          subcategory: "",
+          subcategory:
+            nextCategory === "Dining" ? nextSubcategory : "",
           lineItems: effectiveLineItems,
           merchant: nextMerchant,
           note: nextNote,
+          time: current.time,
+          explicitSubcategory: args.subcategory !== undefined,
         });
         nextSubcategory = derived.subcategory;
         effectiveLineItems = derived.lineItems;
       }
-      assertSubcategory(tax, nextCategory, nextSubcategory);
+      assertSubcategory(tax, nextCategory, nextSubcategory, {
+        // Keeping a historical row's stored kind bucket is fine;
+        // newly assigning one is rejected.
+        allowLegacyDining: nextSubcategory === (current.subcategory ?? ""),
+      });
       assertLineItems(tax, nextCategory, effectiveLineItems, nextAmount);
       const patch: Partial<TxRow> = {};
       if (args.type !== undefined) patch.type = args.type;
@@ -2114,11 +2440,15 @@ export const Actions = {
           "merchant",
           nextMerchant,
           nextCategory,
-          nextSubcategory,
+          isLegacyDiningSubcategory(nextCategory, nextSubcategory)
+            ? ""
+            : nextSubcategory,
           "correction",
         );
       }
-      if (args.lineItems !== undefined) {
+      // Dining lines carry the meal, not a per-item kind — there is
+      // no item rule to learn from them.
+      if (args.lineItems !== undefined && nextCategory !== "Dining") {
         const prevByName = new Map(
           parseLineItems(current.lineItems ?? "[]").map((i) => [
             normalizeKey(i.name),
@@ -2318,7 +2648,7 @@ export const Actions = {
         z.object({ category: z.string(), limitCents: z.number() }),
       ),
       byCategory: z.array(
-        z.object({ category: z.string(), totalCents: z.number() }),
+        z.object({ category: z.string(), totalCents: z.number(), count: z.number() }),
       ),
       bySubcategory: z.array(
         z.object({
@@ -2328,8 +2658,21 @@ export const Actions = {
         }),
       ),
       incomeByCategory: z.array(
-        z.object({ category: z.string(), totalCents: z.number() }),
+        z.object({
+          category: z.string(),
+          totalCents: z.number(),
+          count: z.number(),
+        }),
       ),
+      incomeCount: z.number(),
+      largestIncome: z
+        .object({
+          merchant: z.string(),
+          category: z.string(),
+          amountCents: z.number(),
+          date: z.string(),
+        })
+        .nullable(),
       pendingByCategory: z.array(
         z.object({
           category: z.string(),
@@ -2342,6 +2685,13 @@ export const Actions = {
       ),
       dailyIncome: z.array(
         z.object({ date: z.string(), totalCents: z.number() }),
+      ),
+      incomeHistory: z.array(
+        z.object({
+          month: z.string(),
+          totalCents: z.number(),
+          count: z.number(),
+        }),
       ),
     }),
     async handler(ctx, args) {
@@ -2360,7 +2710,16 @@ export const Actions = {
       let totalIncome = 0;
       let totalExpense = 0;
       const catMap = new Map<string, number>();
+      const catCount = new Map<string, number>();
       const incMap = new Map<string, number>();
+      const incCount = new Map<string, number>();
+      let incomeCount = 0;
+      let largestIncome: {
+        merchant: string;
+        category: string;
+        amountCents: number;
+        date: string;
+      } | null = null;
       const dayMap = new Map<string, number>();
       const incDayMap = new Map<string, number>();
       const subMap = new Map<string, number>();
@@ -2371,11 +2730,22 @@ export const Actions = {
       for (const r of rows) {
         if (r.type === "income") {
           totalIncome += r.amountCents;
+          incomeCount += 1;
           incMap.set(r.category, (incMap.get(r.category) ?? 0) + r.amountCents);
+          incCount.set(r.category, (incCount.get(r.category) ?? 0) + 1);
           incDayMap.set(r.date, (incDayMap.get(r.date) ?? 0) + r.amountCents);
+          if (!largestIncome || r.amountCents > largestIncome.amountCents) {
+            largestIncome = {
+              merchant: r.merchant,
+              category: r.category,
+              amountCents: r.amountCents,
+              date: r.date,
+            };
+          }
         } else if (r.type === "expense") {
           totalExpense += r.amountCents;
           catMap.set(r.category, (catMap.get(r.category) ?? 0) + r.amountCents);
+          catCount.set(r.category, (catCount.get(r.category) ?? 0) + 1);
           dayMap.set(r.date, (dayMap.get(r.date) ?? 0) + r.amountCents);
         }
         if (r.type === "expense" || r.type === "income") {
@@ -2415,6 +2785,39 @@ export const Actions = {
         cur.count += 1;
         pendingMap.set(r.category, cur);
       }
+      // Last 6 months of confirmed income ending at args.month, for
+      // the income segment's monthly bars. Months with no income are
+      // real zeros, never interpolated.
+      const historyMonths: string[] = [];
+      {
+        const [hy = 1970, hm = 1] = args.month.split("-").map(Number);
+        for (let i = 5; i >= 0; i--) {
+          const d = new Date(hy, hm - 1 - i, 1);
+          historyMonths.push(
+            `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`,
+          );
+        }
+      }
+      const historyStart = monthRange(historyMonths[0] ?? args.month).start;
+      const historyRows = await db
+        .select()
+        .from(schema.transactions)
+        .where(
+          and(
+            eq(schema.transactions.status, "confirmed"),
+            eq(schema.transactions.type, "income"),
+            gte(schema.transactions.date, historyStart),
+            lt(schema.transactions.date, end),
+          ),
+        );
+      const incomeHistory = historyMonths.map((m) => {
+        const inMonth = historyRows.filter((r) => r.date.startsWith(m));
+        return {
+          month: m,
+          totalCents: inMonth.reduce((sum, r) => sum + r.amountCents, 0),
+          count: inMonth.length,
+        };
+      });
       const budgetRows = await db.select().from(schema.budgets);
       const budgetSetting = await getSetting(ctx, "monthly_budget_cents");
       return {
@@ -2431,7 +2834,7 @@ export const Actions = {
         // Categories/subcategories with confirmed activity stay listed
         // even when a refund pair nets them to zero (or below).
         byCategory: [...catMap.entries()]
-          .map(([category, totalCents]) => ({ category, totalCents }))
+          .map(([category, totalCents]) => ({ category, totalCents, count: catCount.get(category) ?? 0 }))
           .sort((a, b) => b.totalCents - a.totalCents),
         bySubcategory: [...subMap.entries()]
           .map(([key, totalCents]) => {
@@ -2439,9 +2842,15 @@ export const Actions = {
             return { category, subcategory, totalCents };
           })
           .sort((a, b) => b.totalCents - a.totalCents),
-        incomeByCategory: [...incMap.entries()].map(
-          ([category, totalCents]) => ({ category, totalCents }),
-        ),
+        incomeByCategory: [...incMap.entries()]
+          .map(([category, totalCents]) => ({
+            category,
+            totalCents,
+            count: incCount.get(category) ?? 0,
+          }))
+          .sort((a, b) => b.totalCents - a.totalCents),
+        incomeCount,
+        largestIncome,
         pendingByCategory: [...pendingMap.values()].sort(
           (a, b) => b.totalCents - a.totalCents,
         ),
@@ -2451,13 +2860,14 @@ export const Actions = {
         dailyIncome: [...incDayMap.entries()]
           .map(([date, totalCents]) => ({ date, totalCents }))
           .sort((a, b) => a.date.localeCompare(b.date)),
+        incomeHistory,
       };
     },
   }),
 
   getMerchantSummary: defineAction({
     description:
-      "Merchant-dimension totals for one month and its calendar year, optionally filtered by a merchant/note/line-item search string: confirmed expense (net of negative-expense refunds), confirmed income, pending expense/income, and counts per merchant. This is how a multi-category merchant such as a membership club totals for the month/year while its entries stay classified by content.",
+      "Merchant-dimension totals for one month and its calendar year, optionally filtered by a merchant/note/line-item search string: confirmed expense (net of negative-expense refunds), confirmed income, pending expense/income, and counts per merchant. This is how a multi-category merchant such as a club merchant totals for the month/year while its entries stay classified by content.",
     request: z.object({
       month: monthArg,
       query: z.string().max(120).default(""),
@@ -2585,7 +2995,7 @@ export const Actions = {
 
   getCategoryDetail: defineAction({
     description:
-      "Category drill-down for one month: the category's confirmed total, its previous-month same-period total (previous month day 1 through the same elapsed day count, clamped to that month's length), its budget cap, per-subcategory totals with the individual entries behind them (line items for split receipts, whole transactions otherwise), and the category's pending transactions for the month (excluded from every total).",
+      "Category drill-down for one month: the category's confirmed total, its previous-month same-period total (previous month day 1 through the same elapsed day count, clamped to that month's length), its budget cap, per-subcategory totals with one entry per transaction behind them (a split receipt appears once per subcategory it touches, amountCents = that subcategory's line-item subtotal, txTotalCents = the whole transaction, tx carries the full receipt), and the category's pending transactions for the month (excluded from every total). Subcategory totals still sum line items exactly as before.",
     request: z.object({
       month: monthArg,
       category: z.string().min(1).max(40),
@@ -2606,7 +3016,15 @@ export const Actions = {
               note: z.string(),
               date: z.string(),
               merchant: z.string(),
+              /** This transaction's subtotal inside this subcategory. */
               amountCents: z.number(),
+              /** The whole transaction's amount (== amountCents when the
+               * transaction sits in a single subcategory). */
+              txTotalCents: z.number(),
+              /** Receipt line-item count; 0 when there is no receipt. */
+              itemCount: z.number(),
+              /** Full transaction, so tapping the row opens its receipt. */
+              tx: txOut,
             }),
           ),
         }),
@@ -2653,19 +3071,20 @@ export const Actions = {
           desc(schema.transactions.id),
         );
       let totalCents = 0;
+      type CategoryEntry = {
+        key: string;
+        name: string;
+        note: string;
+        date: string;
+        merchant: string;
+        amountCents: number;
+        txTotalCents: number;
+        itemCount: number;
+        tx: TxOut;
+      };
       const subMap = new Map<
         string,
-        {
-          totalCents: number;
-          entries: {
-            key: string;
-            name: string;
-            note: string;
-            date: string;
-            merchant: string;
-            amountCents: number;
-          }[];
-        }
+        { totalCents: number; entries: CategoryEntry[] }
       >();
       const pending: {
         id: number;
@@ -2673,17 +3092,7 @@ export const Actions = {
         amountCents: number;
         date: string;
       }[] = [];
-      const addEntry = (
-        subcategory: string,
-        entry: {
-          key: string;
-          name: string;
-          note: string;
-          date: string;
-          merchant: string;
-          amountCents: number;
-        },
-      ) => {
+      const addEntry = (subcategory: string, entry: CategoryEntry) => {
         const bucket = subMap.get(subcategory) ?? {
           totalCents: 0,
           entries: [],
@@ -2705,27 +3114,43 @@ export const Actions = {
         if (r.type !== "expense" && r.type !== "income") continue;
         totalCents += r.amountCents;
         const items = parseLineItems(r.lineItems ?? "[]");
+        // One row per transaction per subcategory it touches: a receipt
+        // is never scattered item-by-item across the category page.
+        // Bucket totals are unchanged — they still sum the same line
+        // items, just grouped by transaction first. The full tx rides
+        // along so tapping the row opens the whole receipt.
+        const base = {
+          // Title is always the short name (merchant, else the
+          // category); the note travels separately so lists can show
+          // it as one truncated small line instead of the headline.
+          name: r.merchant || args.category,
+          note: r.note,
+          date: r.date,
+          merchant: r.merchant,
+          txTotalCents: r.amountCents,
+          itemCount: items.length,
+          tx: toTxOut(r),
+        };
         if (items.length > 0) {
-          items.forEach((item, i) => {
-            addEntry(item.subcategory || "未细分", {
-              key: `${r.id}-${i}`,
-              name: item.name,
-              note: "",
-              date: r.date,
-              merchant: r.merchant,
-              amountCents: item.amountCents,
+          const subtotalBySub = new Map<string, number>();
+          for (const item of items) {
+            const sub = item.subcategory || "未细分";
+            subtotalBySub.set(
+              sub,
+              (subtotalBySub.get(sub) ?? 0) + item.amountCents,
+            );
+          }
+          for (const [sub, subtotal] of subtotalBySub) {
+            addEntry(sub, {
+              ...base,
+              key: `${r.id}-${sub}`,
+              amountCents: subtotal,
             });
-          });
+          }
         } else {
           addEntry((r.subcategory ?? "") || "未细分", {
+            ...base,
             key: `${r.id}`,
-            // Title is always the short name (merchant, else the
-            // category); the note travels separately so lists can show
-            // it as one truncated small line instead of the headline.
-            name: r.merchant || args.category,
-            note: r.note,
-            date: r.date,
-            merchant: r.merchant,
             amountCents: r.amountCents,
           });
         }
@@ -2972,7 +3397,11 @@ export const Actions = {
     request: z.object({}),
     response: z.object({
       snapshots: z.array(
-        z.object({ month: z.string(), netWorthCents: z.number() }),
+        z.object({
+          month: z.string(),
+          netWorthCents: z.number(),
+          recordedAt: z.string(),
+        }),
       ),
     }),
     async handler(ctx) {
@@ -2985,6 +3414,7 @@ export const Actions = {
         snapshots: rows.map((r) => ({
           month: r.month,
           netWorthCents: r.netWorthCents,
+          recordedAt: r.recordedAt.toISOString(),
         })),
       };
     },
@@ -3801,7 +4231,21 @@ export const Actions = {
             : "";
           await db
             .update(schema.transactions)
-            .set({ category: p.proposedCategory, subcategory: sub })
+            .set({
+              category: p.proposedCategory,
+              subcategory: sub,
+              // A Dining meal unifies the whole receipt's lines.
+              ...(p.proposedCategory === "Dining" && sub !== ""
+                ? {
+                    lineItems: JSON.stringify(
+                      parseLineItems(tx.lineItems ?? "[]").map((i) => ({
+                        ...i,
+                        subcategory: sub,
+                      })),
+                    ),
+                  }
+                : {}),
+            })
             .where(eq(schema.transactions.id, tx.id));
           if (shouldLearnMerchantRule(tx.merchant)) {
             await learnRule(

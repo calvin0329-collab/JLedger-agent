@@ -1,32 +1,43 @@
-// 总览 (spec 01): month capsule + big title, 支出/收入/净值 segmented
-// metric card with cumulative-vs-last-month chart or daily heatmap, the
-// pending-review banner, and the category list that drills into 03.
-// Only confirmed transactions count — the numbers come from
-// getMonthOverview, which already excludes pending and transfers.
+// 总览 (design-spec §6.1): month capsule + big title, the
+// "需要注意" card, the expense main card (cumulative line or daily
+// heatmap, composition bar + legend), the 收入/结余 summary row
+// (income opens its detail page), and the full category list.
+// No segmented metric switch; net worth lives only on its tab.
+// Only confirmed transactions count — getMonthOverview excludes
+// pending and transfers.
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, Plus } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  Gauge,
+  Plus,
+  TriangleAlert,
+} from "lucide-react";
 import { api, type ApiResponse } from "./api";
 import {
-  WEEKDAY_LABELS,
   budgetBarColor,
-  daysRemainingExcludingToday,
+  dailyAllowance,
+  isAheadOfPace,
   isCurrentMonth,
-  monthTimeProgress,
   daysElapsed,
   daysInMonth,
   fmtMoney,
   monthShort,
+  monthTimeProgress,
+  overspendAlerts,
+  pendingAlert,
   shiftMonth,
-  todayDate,
-  weekdayOf,
 } from "./lib";
 import { useTaxonomy } from "./taxonomy";
-import { CategoryIcon, KpiMoney, MonthCapsule, Segmented } from "./ui";
+import { CategoryIcon, Money, MonthCapsule, Segmented } from "./ui";
 
 type OverviewData = ApiResponse<typeof api, "getMonthOverview">;
-type Metric = "expense" | "income" | "net";
 
 /** Cumulative cents per day-of-month (1-based index into the array). */
 function cumulativeByDay(
@@ -84,11 +95,6 @@ function CumulativeChart({
   const lastCur = current[current.length - 1];
   const todayIndex = Math.max(0, current.length - 1);
   const isCurrent = isCurrentMonth(month);
-  const baseline = py(Math.max(min, 0));
-  const area =
-    current.length > 1
-      ? `${line(current, totalDays)} L${px(todayIndex, totalDays).toFixed(1)},${baseline.toFixed(1)} L${px(0, totalDays).toFixed(1)},${baseline.toFixed(1)} Z`
-      : "";
   const ticks = [1, 10, 20, totalDays].filter(
     (d, i, arr) => d <= totalDays && arr.indexOf(d) === i,
   );
@@ -100,12 +106,6 @@ function CumulativeChart({
         role="img"
         aria-label="本月累计与上月累计对比折线图"
       >
-        <defs>
-          <linearGradient id="cumFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity="0.18" />
-            <stop offset="100%" stopColor={color} stopOpacity="0" />
-          </linearGradient>
-        </defs>
         {[0.25, 0.5, 0.75, 1].map((f) => (
           <line
             key={f}
@@ -113,7 +113,7 @@ function CumulativeChart({
             x2={W - pad}
             y1={py(min + range * f)}
             y2={py(min + range * f)}
-            stroke="var(--border)"
+            stroke="var(--separator)"
             strokeWidth={0.5}
           />
         ))}
@@ -121,10 +121,11 @@ function CumulativeChart({
           x={W - pad}
           y={Math.max(10, py(max) - 3)}
           textAnchor="end"
-          fontSize="10"
-          fill="var(--dim)"
+          fontSize="12"
+          fontWeight="500"
+          fill="var(--label-3)"
         >
-          {fmtMoney(max)}
+          <Money cents={max} />
         </text>
         {budgetCents ? (
           <line
@@ -132,7 +133,7 @@ function CumulativeChart({
             x2={W - pad}
             y1={py(budgetCents)}
             y2={py(budgetCents)}
-            stroke="var(--warn)"
+            stroke="var(--label-3)"
             strokeWidth={1.2}
             strokeDasharray="5 4"
           />
@@ -147,26 +148,34 @@ function CumulativeChart({
             strokeLinejoin="round"
           />
         )}
-        {area ? <path d={area} fill="url(#cumFill)" stroke="none" /> : null}
         {current.length > 1 && (
           <path
             d={line(current, totalDays)}
             fill="none"
             stroke={color}
-            strokeWidth={2.5}
+            strokeWidth={2.25}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
         )}
         {current.length >= 1 && lastCur !== undefined && (
-          <circle
-            cx={px(todayIndex, totalDays)}
-            cy={py(lastCur)}
-            r={4.5}
-            fill={color}
-            stroke="var(--surface)"
-            strokeWidth={2}
-          />
+          <>
+            <circle
+              cx={px(todayIndex, totalDays)}
+              cy={py(lastCur)}
+              r={8}
+              fill={color}
+              opacity={0.18}
+            />
+            <circle
+              cx={px(todayIndex, totalDays)}
+              cy={py(lastCur)}
+              r={3.5}
+              fill={color}
+              stroke="var(--surface)"
+              strokeWidth={2.5}
+            />
+          </>
         )}
         {isCurrent && lastCur !== undefined ? (
           <text
@@ -176,16 +185,17 @@ function CumulativeChart({
             )}
             y={Math.max(12, py(lastCur) - 12)}
             textAnchor="middle"
-            fontSize="11"
-            fill="var(--dim)"
+            fontSize="12"
+            fontWeight="500"
+            fill="var(--label-3)"
           >
             今天
           </text>
         ) : null}
       </svg>
       <div
-        className="relative mt-1 h-4 text-xs"
-        style={{ color: "var(--tertiary)" }}
+        className="relative mt-1 h-4 text-caption font-medium"
+        style={{ color: "var(--label-3)" }}
       >
         {ticks.map((d) => (
           <span
@@ -201,87 +211,637 @@ function CumulativeChart({
   );
 }
 
-const HEAT_SHADES = [0, 0.18, 0.38, 0.58, 0.78, 1];
+/** Daily view (design-spec §6.1.1): a Monday-first calendar heatmap.
+ * Cells are 1:1 squares, gap 4, --r-cell corners, filled on the
+ * --accent five-step scale (18/38/58/78/100%) by square-root share
+ * of the month's biggest day; zero days are --surface-2, future days
+ * show only a 35%-opacity date number and cannot be tapped, today
+ * carries a 2px --accent inset ring. A net-refund day stays
+ * --surface-2 with an outline so the legend can name it. */
+const HEAT_STEPS = [18, 38, 58, 78, 100] as const;
 
-function Heatmap({
+function heatStep(cents: number, max: number): number {
+  if (cents <= 0 || max <= 0) return 0;
+  const t = Math.sqrt(cents / max);
+  return HEAT_STEPS[Math.min(4, Math.max(0, Math.ceil(t * 5) - 1))] ?? 18;
+}
+
+function DailyHeatmap({
   month,
   daily,
-  onSelectDay,
+  onOpenFlowDay,
 }: {
   month: string;
   daily: OverviewData["dailyExpenses"];
-  onSelectDay: (date: string) => void;
+  onOpenFlowDay: (date: string) => void;
 }) {
   const totalDays = daysInMonth(month);
-  const byDate = new Map(daily.map((d) => [d.date, d.totalCents]));
-  const max = Math.max(1, ...daily.map((d) => d.totalCents));
-  // Monday-first grid (spec 01).
-  const leading = (weekdayOf(`${month}-01`) + 6) % 7;
-  const today = todayDate();
-  // The full calendar always renders; future days of the current month
-  // stay visible but faded and untappable.
-  const cells: (string | null)[] = [
-    ...Array<null>(leading).fill(null),
-    ...Array.from({ length: totalDays }, (_, i) =>
-      `${month}-${String(i + 1).padStart(2, "0")}`,
-    ),
-  ];
-  const headers = [1, 2, 3, 4, 5, 6, 0].map((i) => WEEKDAY_LABELS[i] ?? "");
+  const perDay = new Array<number>(totalDays + 1).fill(0);
+  for (const d of daily) {
+    const day = Number.parseInt(d.date.slice(8), 10);
+    if (day >= 1 && day <= totalDays)
+      perDay[day] = (perDay[day] ?? 0) + d.totalCents;
+  }
+  const days = Array.from({ length: totalDays }, (_, i) => ({
+    day: i + 1,
+    cents: perDay[i + 1] ?? 0,
+  }));
+  const maxDay = days.reduce(
+    (best, d) => (d.cents > best.cents ? d : best),
+    { day: 0, cents: 0 },
+  );
+  const max = Math.max(1, maxDay.cents);
+  const hasRefund = days.some((d) => d.cents < 0);
+  const [year = 1970, monthNum = 1] = month.split("-").map(Number);
+  const leadBlanks = (new Date(year, monthNum - 1, 1).getDay() + 6) % 7;
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const dateOf = (day: number) =>
+    `${month}-${String(day).padStart(2, "0")}`;
+  const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
   return (
     <div>
-      <div className="mb-1 grid grid-cols-7 text-center text-xs" style={{ color: "var(--tertiary)" }}>
-        {headers.map((w) => (
-          <span key={w}>周{w}</span>
+      <div
+        className="grid grid-cols-7 gap-1"
+        role="group"
+        aria-label={`每日支出热力图：${days
+          .filter((d) => d.cents !== 0)
+          .map((d) => `${d.day}日 ${fmtMoney(d.cents)}`)
+          .join("，")}`}
+      >
+        {weekdays.map((w) => (
+          <span
+            key={w}
+            aria-hidden
+            className="pb-0.5 text-center text-caption font-medium text-[var(--label-3)]"
+          >
+            {w}
+          </span>
         ))}
-      </div>
-      <div className="grid grid-cols-7 gap-1">
-        {cells.map((date, i) => {
-          if (date === null) return <span key={`b-${i}`} />;
-          const cents = byDate.get(date) ?? 0;
-          const isFuture = date > today && month === today.slice(0, 7);
-          // Square-root scale: one big day no longer flattens the rest.
-          const shade =
-            cents <= 0
-              ? 0
-              : HEAT_SHADES[
-                  Math.min(5, Math.max(1, Math.ceil(Math.sqrt(cents / max) * 5)))
-                ] ?? 0;
+        {Array.from({ length: leadBlanks }, (_, i) => (
+          <span key={`blank-${i}`} aria-hidden />
+        ))}
+        {days.map((d) => {
+          const date = dateOf(d.day);
+          const isToday = date === todayStr;
+          const isFuture = date > todayStr;
+          const step = heatStep(d.cents, max);
+          const background = isFuture
+            ? "transparent"
+            : step > 0
+              ? `color-mix(in srgb, var(--accent) ${step}%, var(--surface))`
+              : "var(--surface-2)";
+          const color = isFuture
+            ? "var(--label-3)"
+            : step >= 58
+              ? "var(--on-accent)"
+              : "var(--label)";
           return (
             <button
-              key={date}
+              key={d.day}
               type="button"
               disabled={isFuture}
-              aria-label={`${date} 支出 ${fmtMoney(cents)}`}
-              onClick={() => onSelectDay(date)}
-              className="relative flex aspect-square min-h-0 items-center justify-center overflow-hidden rounded-lg text-xs"
-              style={
-                date === today
-                  ? { boxShadow: "inset 0 0 0 2px var(--accent)" }
-                  : undefined
-              }
+              aria-label={`查看${monthShort(month)}${d.day}日流水${isToday ? "，今天" : ""}，${
+                d.cents < 0
+                  ? `净退款 ${fmtMoney(-d.cents)}`
+                  : `支出 ${fmtMoney(d.cents)}`
+              }`}
+              onClick={() => onOpenFlowDay(date)}
+              className="press-scale tnum flex aspect-square w-full items-center justify-center text-caption"
+              style={{
+                background,
+                color,
+                opacity: isFuture ? 0.35 : 1,
+                borderRadius: "var(--r-cell)",
+                fontWeight: isToday ? 700 : 500,
+                boxShadow: isToday
+                  ? "inset 0 0 0 2px var(--accent)"
+                  : d.cents < 0 && !isFuture
+                    ? "inset 0 0 0 1px var(--label-3)"
+                    : undefined,
+              }}
             >
-              <span
-                aria-hidden
-                className="absolute inset-0"
-                style={{
-                  background: "var(--accent)",
-                  opacity: isFuture ? 0 : shade === 0 ? 0.08 : shade,
-                }}
-              />
-              <span
-                className="tnum relative"
-                style={{
-                  color: shade >= 0.58 ? "#fff" : "var(--text)",
-                  opacity: isFuture ? 0.35 : 1,
-                }}
-              >
-                {Number.parseInt(date.slice(8), 10)}
-              </span>
+              {d.day}
             </button>
           );
         })}
       </div>
+      <div className="mt-3 flex items-center justify-between gap-3 text-micro font-semibold text-[var(--label-3)]">
+        <span className="flex items-center gap-1.5">
+          少
+          <span aria-hidden className="flex gap-[3px]">
+            {HEAT_STEPS.map((step) => (
+              <span
+                key={step}
+                className="h-3 w-3"
+                style={{
+                  borderRadius: 4,
+                  background: `color-mix(in srgb, var(--accent) ${step}%, var(--surface))`,
+                }}
+              />
+            ))}
+          </span>
+          多
+          {hasRefund && (
+            <span className="ml-1.5 flex items-center gap-1">
+              <span
+                aria-hidden
+                className="h-3 w-3"
+                style={{
+                  borderRadius: 4,
+                  background: "var(--surface-2)",
+                  boxShadow: "inset 0 0 0 1px var(--label-3)",
+                }}
+              />
+              净退款
+            </span>
+          )}
+        </span>
+        <span className="tnum shrink-0">
+          {maxDay.cents > 0
+            ? `单日最高 ${maxDay.day}日 ${fmtMoney(maxDay.cents)}`
+            : "本月暂无支出"}
+        </span>
+      </div>
     </div>
+  );
+}
+
+// ---------- income detail (design-spec §6.1 summary row) ----------
+// Tapping 收入 in the summary row opens this page: the emerald
+// coverage card and the 6-month bars live here, not on the home
+// screen. Emerald is income-only (§1.8); amounts are <Money>.
+
+
+type IncomeTx = ApiResponse<typeof api, "listTransactions">["items"][number];
+
+function SegmentEyebrow({ children }: { children: string }) {
+  return (
+    <p className="text-callout font-medium" style={{ color: "var(--on-accent)" }}>
+      {children}
+    </p>
+  );
+}
+
+function IncomeDetail({
+  month,
+  data,
+  items,
+  itemsPending,
+  onAdd,
+  onOpenFlowDay,
+}: {
+  month: string;
+  data: OverviewData;
+  items: IncomeTx[];
+  itemsPending: boolean;
+  onAdd: () => void;
+  onOpenFlowDay: (date: string) => void;
+}) {
+  const { labelFor } = useTaxonomy();
+  const income = data.totalIncomeCents;
+  const expense = data.totalExpenseCents;
+  const balance = income - expense;
+  const count = data.incomeCount;
+  const coverage =
+    expense > 0 ? Math.round((income / expense) * 100) : null;
+  const insight =
+    count === 0
+      ? "本月还没有入账，记下第一笔后这里会算覆盖率。"
+      : coverage === null
+        ? `本月 ${count} 笔入账，本月暂无支出。`
+        : `本月 ${count} 笔入账，已覆盖当前支出的 ${coverage}%。`;
+  const barMax = Math.max(income, expense, 1);
+  const history = data.incomeHistory;
+  const historyMax = Math.max(0, ...history.map((h) => h.totalCents));
+  const sources = data.incomeByCategory.filter((c) => c.totalCents > 0);
+
+  return (
+    <>
+      {/* coverage card */}
+      <section
+        aria-label="本月总收入"
+        className="card mt-4 px-4 pb-5 pt-4"
+        style={{ background: "var(--income-surface)" }}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <SegmentEyebrow>本月总收入</SegmentEyebrow>
+          <span
+            className="tnum shrink-0 rounded-full px-2.5 py-1 text-footnote font-semibold"
+            style={{
+              background:
+                "color-mix(in srgb, var(--on-accent) 18%, transparent)",
+              color: "var(--on-accent)",
+            }}
+          >
+            结余 <Money cents={balance} tone="on-brand" sign="always" />
+          </span>
+        </div>
+        <p className="mt-1">
+          <Money cents={income} tier="hero" tone="on-brand" />
+        </p>
+        <p
+          className="mt-3 rounded-[var(--r-inset)] px-4 py-3 text-body font-semibold"
+          style={{
+            background: "color-mix(in srgb, var(--on-accent) 14%, transparent)",
+            color: "var(--on-accent)",
+          }}
+        >
+          {insight}
+        </p>
+        <div className="mt-4 space-y-3">
+          {[
+            { label: "收入", cents: income, color: "var(--on-accent)" },
+            { label: "支出", cents: expense, color: "color-mix(in srgb, var(--on-accent) 45%, transparent)" },
+          ].map((row) => (
+            <div key={row.label}>
+              <p className="tnum text-callout" style={{ color: "var(--on-accent)" }}>
+                {row.label} <Money cents={row.cents} tone="on-brand" />
+              </p>
+              <div
+                className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full"
+                style={{ background: "color-mix(in srgb, var(--on-accent) 22%, transparent)" }}
+                role="img"
+                aria-label={`${row.label} ${fmtMoney(row.cents)}`}
+              >
+                <div
+                  className="h-full rounded-full"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, (row.cents / barMax) * 100))}%`,
+                    background: row.color,
+                  }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* last 6 months */}
+      <section aria-label="近 6 个月收入" className="card mt-4 px-4 pb-5 pt-4">
+        <h2 className="text-title-2 font-bold text-[var(--label)]">
+          近 6 个月收入
+        </h2>
+        <div
+          className="mt-4 flex items-end gap-2"
+          role="img"
+          aria-label={`近 6 个月收入：${history
+            .map((h) => `${monthShort(h.month)} ${fmtMoney(h.totalCents)}`)
+            .join("，")}`}
+        >
+          {history.map((h) => {
+            const isCurrent = h.month === month;
+            const barH =
+              h.totalCents > 0 && historyMax > 0
+                ? Math.max(8, (h.totalCents / historyMax) * 104)
+                : 3;
+            return (
+              <div
+                key={h.month}
+                className="flex min-w-0 flex-1 flex-col items-center"
+              >
+                <span
+                  className="tnum mb-1.5 h-4 whitespace-nowrap text-caption font-semibold"
+                  style={{ color: isCurrent ? "var(--label)" : "transparent" }}
+                  aria-hidden={!isCurrent}
+                >
+                  {isCurrent ? fmtMoney(h.totalCents) : " "}
+                </span>
+                <span
+                  aria-hidden
+                  className="w-full max-w-[44px] rounded-t-[8px]"
+                  style={{
+                    height: barH,
+                    background:
+                      h.totalCents <= 0
+                        ? "var(--surface-2)"
+                        : isCurrent
+                          ? "var(--income)"
+                          : "color-mix(in srgb, var(--income) 22%, var(--surface-2))",
+                  }}
+                />
+                <span
+                  aria-hidden
+                  className="mt-2 h-[0.5px] w-full"
+                  style={{ background: "var(--separator)" }}
+                />
+                <span
+                  className="mt-1.5 text-footnote"
+                  style={{
+                    color: isCurrent ? "var(--label)" : "var(--label-3)",
+                    fontWeight: isCurrent ? 600 : 400,
+                  }}
+                >
+                  {monthShort(h.month)}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        {historyMax <= 0 && (
+          <p className="mt-3 text-footnote text-[var(--label-2)]">
+            近 6 个月还没有入账记录。
+          </p>
+        )}
+      </section>
+
+      {/* entries */}
+      <section aria-label="入账明细" className="card mt-4 overflow-hidden pb-2 pt-4">
+        <h2 className="px-4 text-title-2 font-bold text-[var(--label)]">
+          入账明细
+        </h2>
+        {sources.length > 0 && income > 0 && (
+          <div className="mt-3 flex flex-wrap gap-2 px-4">
+            {sources.map((c, i) => (
+              <span
+                key={c.category}
+                className="tnum inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-footnote font-medium text-[var(--label)]"
+                style={{ background: "var(--surface-2)" }}
+              >
+                <span
+                  aria-hidden
+                  className="h-2 w-2 rounded-full"
+                  style={{
+                    background:
+                      i === 0
+                        ? "var(--income)"
+                        : "color-mix(in srgb, var(--income) 45%, var(--surface-2))",
+                  }}
+                />
+                {labelFor(c.category)}{" "}
+                {Math.round((c.totalCents / income) * 100)}%
+              </span>
+            ))}
+          </div>
+        )}
+        {itemsPending ? (
+          <div className="space-y-3 px-4 pb-3 pt-4">
+            <div className="skeleton h-12 w-full" />
+            <div className="skeleton h-12 w-full" />
+          </div>
+        ) : items.length === 0 ? (
+          <div className="px-4 pb-4 pt-4">
+            <p className="text-callout text-[var(--label-2)]">
+              本月暂无入账，工资或其他收入到账后记一笔。
+            </p>
+            <button
+              type="button"
+              onClick={onAdd}
+              className="press-scale mt-3 min-h-11 rounded-full px-5 py-2.5 text-callout font-semibold text-[var(--on-accent)]"
+              style={{ background: "var(--income-surface)" }}
+            >
+              记一笔
+            </button>
+          </div>
+        ) : (
+          <ul className="mt-2">
+            {items.map((tx, idx) => {
+              const [, m = "", d = ""] = tx.date.split("-");
+              return (
+                <li key={tx.id} className="relative">
+                  {idx > 0 && (
+                    <span
+                      aria-hidden
+                      className="absolute left-4 right-0 top-0 h-[0.5px]"
+                      style={{ background: "var(--divider)" }}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onOpenFlowDay(tx.date)}
+                    aria-label={`查看${Number.parseInt(m, 10)}月${Number.parseInt(d, 10)}日流水，${tx.merchant || labelFor(tx.category)} 入账 ${fmtMoney(tx.amountCents)}`}
+                    className="press-row flex min-h-11 w-full items-center gap-2.5 px-4 py-2 text-left"
+                  >
+                    <span
+                      aria-hidden
+                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      style={{ background: "var(--income)" }}
+                    />
+                    <span className="min-w-0 flex-1 truncate text-body font-medium text-[var(--label)]">
+                      {tx.merchant || labelFor(tx.category)}
+                      <span className="tnum ml-2 text-callout font-normal text-[var(--label-3)]">
+                        {Number.parseInt(m, 10)}月{Number.parseInt(d, 10)}日
+                      </span>
+                    </span>
+                    <Money cents={tx.amountCents} tier="row" tone="income" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}
+
+type CategoryRow = {
+  category: string;
+  totalCents: number;
+  count: number;
+  pendingTotalCents: number;
+  pendingCount: number;
+};
+
+/** Confirmed categories plus categories that only have pending rows
+ * this month (e.g. Kids & Education before the Club rows are
+ * approved), so a new category is visible right away. Pending amounts
+ * never count toward shares or totals — they only mark the row. */
+function buildCategoryRows(data: OverviewData | undefined): CategoryRow[] {
+  const rows = new Map<string, CategoryRow>();
+  for (const row of data?.byCategory ?? []) {
+    rows.set(row.category, {
+      category: row.category,
+      totalCents: row.totalCents,
+      count: row.count,
+      pendingTotalCents: 0,
+      pendingCount: 0,
+    });
+  }
+  for (const pendingRow of data?.pendingByCategory ?? []) {
+    const cur = rows.get(pendingRow.category) ?? {
+      category: pendingRow.category,
+      totalCents: 0,
+      count: 0,
+      pendingTotalCents: 0,
+      pendingCount: 0,
+    };
+    cur.pendingTotalCents = pendingRow.totalCents;
+    cur.pendingCount = pendingRow.count;
+    rows.set(pendingRow.category, cur);
+  }
+  return [...rows.values()].sort(
+    (a, b) =>
+      b.totalCents + b.pendingTotalCents - (a.totalCents + a.pendingTotalCents),
+  );
+}
+
+function shareLabel(cents: number, totalConfirmed: number): string | null {
+  if (totalConfirmed <= 0 || cents <= 0) return null;
+  const pct = (cents / totalConfirmed) * 100;
+  return pct < 1 ? "<1%" : `${Math.round(pct)}%`;
+}
+
+/** One category row (§6.1.6): 40px solid tile, name with a
+ * --status-pending dot when the category has pending rows, row
+ * amount, and — when a cap is set — a 6pt progress bar (§6.4 fill
+ * rules; time tick only in the current month). Never folded. */
+function CategoryCompositionRow({
+  row,
+  totalConfirmed,
+  capCents,
+  month,
+  divider,
+  onOpen,
+}: {
+  row: CategoryRow;
+  totalConfirmed: number;
+  capCents: number | null;
+  month: string;
+  divider: boolean;
+  onOpen: (category: string) => void;
+}) {
+  const { labelFor, metaFor } = useTaxonomy();
+  const sub = [
+    shareLabel(row.totalCents, totalConfirmed),
+    row.count > 0 ? `${row.count} 笔` : null,
+    row.pendingCount > 0 ? `${row.pendingCount} 笔待核实` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <li className="relative">
+      {divider && (
+        <span
+          aria-hidden
+          className="absolute left-[68px] right-0 top-0 h-[0.5px]"
+          style={{ background: "var(--divider)" }}
+        />
+      )}
+      <button
+        type="button"
+        onClick={() => onOpen(row.category)}
+        aria-label={`查看 ${labelFor(row.category)} 分类明细${row.pendingCount > 0 ? `，${row.pendingCount} 笔待核实` : ""}`}
+        className="press-row flex min-h-11 w-full items-center gap-3 px-4 py-3 text-left"
+      >
+        <CategoryIcon category={row.category} size={40} />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5 text-body font-medium text-[var(--label)]">
+            <span className="truncate">{labelFor(row.category)}</span>
+            {row.pendingCount > 0 && (
+              <span
+                aria-hidden
+                className="h-2 w-2 shrink-0 rounded-full bg-[var(--status-pending)]"
+              />
+            )}
+          </span>
+          {sub && (
+            <span className="tnum mt-0.5 block text-caption text-[var(--label-3)]">
+              {sub}
+            </span>
+          )}
+          {capCents !== null && capCents > 0 && (
+            <span
+              aria-hidden
+              className="relative mt-2 block h-1.5 overflow-hidden rounded-full"
+              style={{ background: "var(--surface-2)" }}
+            >
+              <span
+                className="block h-full rounded-full"
+                style={{
+                  width: `${Math.max(0, Math.min(100, (row.totalCents / capCents) * 100))}%`,
+                  background: budgetBarColor(
+                    row.totalCents,
+                    capCents,
+                    metaFor(row.category).color,
+                  ),
+                }}
+              />
+              {isCurrentMonth(month) && (
+                <span
+                  className="absolute top-0 h-full w-[2px] bg-[var(--progress-tick)]"
+                  style={{
+                    left: `calc(${monthTimeProgress(month) * 100}% - 1px)`,
+                    boxShadow: "var(--progress-tick-shadow)",
+                  }}
+                />
+              )}
+            </span>
+          )}
+        </span>
+        <Money cents={row.totalCents} tier="row" />
+        <ChevronRight
+          size={14}
+          aria-hidden
+          className="shrink-0"
+          style={{ color: "var(--last-month)" }}
+        />
+      </button>
+    </li>
+  );
+}
+
+type AttentionRow = {
+  key: string;
+  icon: "pending" | "overspend" | "pace";
+  text: ReactNode;
+  actionLabel: string;
+  onAction: () => void;
+};
+
+/** "需要注意" card (§6.1.3): at most three rows from the three
+ * gated rules in lib.ts, in order; one calm line when none fire. */
+function AttentionCard({ rows }: { rows: AttentionRow[] }) {
+  if (rows.length === 0) {
+    return (
+      <section aria-label="需要注意" className="card mt-4 px-4 py-4">
+        <p className="flex items-center gap-2 text-body text-[var(--label)]">
+          <Check size={20} aria-hidden style={{ color: "var(--label-2)" }} />
+          本月一切正常
+        </p>
+      </section>
+    );
+  }
+  const iconFor = (kind: AttentionRow["icon"]) =>
+    kind === "pending" ? (
+      <CircleAlert size={28} aria-hidden style={{ color: "var(--status-pending)" }} />
+    ) : kind === "overspend" ? (
+      <TriangleAlert size={28} aria-hidden style={{ color: "var(--danger)" }} />
+    ) : (
+      <Gauge size={28} aria-hidden style={{ color: "var(--status-pending)" }} />
+    );
+  return (
+    <section aria-label="需要注意" className="card mt-4 px-4 py-2">
+      <ul>
+        {rows.slice(0, 3).map((row, i) => (
+          <li
+            key={row.key}
+            className="relative flex items-center gap-3 py-2.5"
+          >
+            {i > 0 && (
+              <span
+                aria-hidden
+                className="absolute left-10 right-0 top-0 h-[0.5px]"
+                style={{ background: "var(--divider)" }}
+              />
+            )}
+            <span className="flex w-7 shrink-0 justify-center">
+              {iconFor(row.icon)}
+            </span>
+            <span className="min-w-0 flex-1 text-body text-[var(--label)]">
+              {row.text}
+            </span>
+            <button
+              type="button"
+              onClick={row.onAction}
+              className="hit shrink-0 px-1 text-body font-semibold text-[var(--accent)]"
+            >
+              {row.actionLabel}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -302,7 +862,7 @@ export function OverviewTab({
   onOpenBudget: () => void;
   onOpenFlowDay: (date: string) => void;
 }) {
-  const [metric, setMetric] = useState<Metric>("expense");
+  const [view, setView] = useState<"home" | "income">("home");
   const [mode, setMode] = useState<"cumulative" | "daily">("cumulative");
   const { labelFor, metaFor } = useTaxonomy();
 
@@ -319,6 +879,12 @@ export function OverviewTab({
     queryKey: ["pending"],
     queryFn: () => api.listPending({}),
   });
+  const incomeTx = useQuery({
+    queryKey: ["incomeTx", month],
+    queryFn: () =>
+      api.listTransactions({ month, type: "income", date: null, category: null, subcategory: null, query: "" }),
+    enabled: view === "income",
+  });
 
   const data = overview.data;
   const prev = prevOverview.data;
@@ -326,225 +892,214 @@ export function OverviewTab({
   const totalDays = daysInMonth(month);
   const prevTotalDays = daysInMonth(prevMonth);
 
-  const dailyFor = (d: OverviewData | undefined, m: Metric) => {
-    if (!d) return [];
-    if (m === "expense") return d.dailyExpenses;
-    if (m === "income") return d.dailyIncome;
-    // net: income − expense per day
-    const map = new Map<string, number>();
-    for (const x of d.dailyIncome) map.set(x.date, (map.get(x.date) ?? 0) + x.totalCents);
-    for (const x of d.dailyExpenses) map.set(x.date, (map.get(x.date) ?? 0) - x.totalCents);
-    return [...map.entries()].map(([date, totalCents]) => ({ date, totalCents }));
-  };
+  const dailyFor = (d: OverviewData | undefined) => d?.dailyExpenses ?? [];
 
   const currentCum = useMemo(
-    () => cumulativeByDay(dailyFor(data, metric), totalDays, Math.max(0, elapsed)),
+    () => cumulativeByDay(dailyFor(data), totalDays, Math.max(0, elapsed)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data, metric, totalDays, elapsed],
+    [data, totalDays, elapsed],
   );
   const prevCum = useMemo(
-    () => cumulativeByDay(dailyFor(prev, metric), prevTotalDays, prevTotalDays),
+    () => cumulativeByDay(dailyFor(prev), prevTotalDays, prevTotalDays),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [prev, metric, prevTotalDays],
+    [prev, prevTotalDays],
   );
   const prevSamePeriod = useMemo(() => {
     const cutoff = Math.min(elapsed, prevTotalDays);
-    const arr = cumulativeByDay(dailyFor(prev, metric), prevTotalDays, Math.max(0, cutoff));
+    const arr = cumulativeByDay(dailyFor(prev), prevTotalDays, Math.max(0, cutoff));
     return arr[arr.length - 1] ?? 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prev, metric, prevTotalDays, elapsed]);
+  }, [prev, prevTotalDays, elapsed]);
 
-  const total =
-    metric === "expense"
-      ? (data?.totalExpenseCents ?? 0)
-      : metric === "income"
-        ? (data?.totalIncomeCents ?? 0)
-        : (data?.netCashFlowCents ?? 0);
+  const total = data?.totalExpenseCents ?? 0;
+  const income = data?.totalIncomeCents ?? 0;
+  const balance = income - total;
   const diff = total - prevSamePeriod;
-  const chartColor =
-    metric === "expense" ? "var(--accent)" : "var(--positive)";
-
-  // Zero baseline (first month of data): never claim "多花了全部" —
-  // show the daily average instead until a same-period comparison
-  // exists (Neon P0-3). With history, the change reads as a capsule:
-  // overspend red on a 15% red fill, saved green on 15% green.
-  const prevHasData = Boolean(
+  const hasBaseline = Boolean(
     prev && (prev.totalIncomeCents !== 0 || prev.totalExpenseCents !== 0),
   );
-  const hasBaseline = prevHasData;
-  const dailyAverage =
-    elapsed > 0 ? Math.round(Math.abs(total) / elapsed) : 0;
-  const compareCapsule = (() => {
-    if (!prev || elapsed === 0 || !hasBaseline) return null;
-    if (diff === 0) {
-      return { text: "与上月同期持平", good: null as boolean | null };
-    }
-    if (metric === "expense") {
-      return diff < 0
-        ? { text: `比上月同期少花 ${fmtMoney(-diff)}`, good: true }
-        : { text: `比上月同期多花 ${fmtMoney(diff)}`, good: false };
-    }
-    if (metric === "income") {
-      return diff > 0
-        ? { text: `比上月同期多收 ${fmtMoney(diff)}`, good: true }
-        : { text: `比上月同期少收 ${fmtMoney(-diff)}`, good: false };
-    }
-    return diff > 0
-      ? { text: `比上月同期多结余 ${fmtMoney(diff)}`, good: true }
-      : { text: `比上月同期少结余 ${fmtMoney(-diff)}`, good: false };
-  })();
 
   const pendingItems = pending.data?.items ?? [];
   const pendingTotal = pendingItems.reduce((s, t) => s + t.amountCents, 0);
-
-  const budgetMap = useMemo(() => {
+  const categoryRows = useMemo(() => buildCategoryRows(data), [data]);
+  const capMap = useMemo(() => {
     const m = new Map<string, number>();
     for (const b of data?.categoryBudgets ?? []) m.set(b.category, b.limitCents);
     return m;
   }, [data]);
 
-  // Confirmed categories plus categories that only have pending rows
-  // this month (e.g. Kids & Education before the Club rows are
-  // approved), so a new category is visible in the overview right away.
-  const categoryRows = useMemo(() => {
-    const rows = new Map<
-      string,
-      {
-        category: string;
-        totalCents: number;
-        pendingTotalCents: number;
-        pendingCount: number;
-      }
-    >();
-    for (const row of data?.byCategory ?? []) {
-      rows.set(row.category, {
-        category: row.category,
-        totalCents: row.totalCents,
-        pendingTotalCents: 0,
-        pendingCount: 0,
+  // Attention rows from the three gated pure rules (§6.1.3).
+  const attentionRows: AttentionRow[] = (() => {
+    if (!data) return [];
+    const rows: AttentionRow[] = [];
+    const p = pendingAlert(pendingItems.length, pendingTotal);
+    if (p) {
+      rows.push({
+        key: "pending",
+        icon: "pending",
+        text: (
+          <>
+            {p.count} 笔待核实 · <Money cents={p.totalCents} />
+          </>
+        ),
+        actionLabel: "审核",
+        onAction: onOpenInbox,
       });
     }
-    for (const pendingRow of data?.pendingByCategory ?? []) {
-      const cur = rows.get(pendingRow.category) ?? {
-        category: pendingRow.category,
-        totalCents: 0,
-        pendingTotalCents: 0,
-        pendingCount: 0,
-      };
-      cur.pendingTotalCents = pendingRow.totalCents;
-      cur.pendingCount = pendingRow.count;
-      rows.set(pendingRow.category, cur);
-    }
-    return [...rows.values()].sort(
-      (a, b) =>
-        b.totalCents + b.pendingTotalCents -
-        (a.totalCents + a.pendingTotalCents),
-    );
-  }, [data]);
-
-  // Aggregate composition: at most five palette colors on screen,
-  // rank 6+ folds into grey 其他 (Neon P1-8).
-  const composition = useMemo(() => {
-    const confirmed = categoryRows.filter((r) => r.totalCents > 0);
-    const totalConfirmed = confirmed.reduce((sum, r) => sum + r.totalCents, 0);
-    if (totalConfirmed <= 0) return null;
-    const top = confirmed.slice(0, 5).map((r) => ({
+    const spentRows = categoryRows.map((r) => ({
       category: r.category,
-      label: labelFor(r.category),
-      cents: r.totalCents,
-      color: metaFor(r.category).color,
+      spentCents: r.totalCents,
+      limitCents: capMap.get(r.category) ?? null,
     }));
-    const restCents = confirmed
-      .slice(5)
-      .reduce((sum, r) => sum + r.totalCents, 0);
-    if (restCents > 0) {
-      top.push({
-        category: "__other__",
-        label: "其他",
-        cents: restCents,
-        color: "#8E8E93",
+    for (const alert of overspendAlerts(
+      spentRows,
+      data.monthlyBudgetCents,
+      total,
+    )) {
+      rows.push({
+        key: `over-${alert.category ?? "month"}`,
+        icon: "overspend",
+        text: (
+          <>
+            {alert.category ? labelFor(alert.category) : "本月总支出"}已超{" "}
+            <Money cents={alert.overCents} tone="negative" />
+          </>
+        ),
+        actionLabel: "看看",
+        onAction: alert.category
+          ? () => onOpenCategory(alert.category as string)
+          : onOpenBudget,
       });
     }
-    return { segments: top, totalConfirmed };
-  }, [categoryRows, labelFor, metaFor]);
+    const pace = spentRows
+      .map((r) => ({ ...r, gap: isAheadOfPace({ ...r, month }) }))
+      .filter((r) => r.gap !== null)
+      .sort((a, b) => (b.gap ?? 0) - (a.gap ?? 0))[0];
+    if (pace && pace.limitCents) {
+      const usedPct = Math.round((pace.spentCents / pace.limitCents) * 100);
+      const timePct = Math.round(monthTimeProgress(month) * 100);
+      rows.push({
+        key: `pace-${pace.category}`,
+        icon: "pace",
+        text: `${labelFor(pace.category)}已用 ${usedPct}%，月份才过 ${timePct}%`,
+        actionLabel: "看看",
+        onAction: onOpenBudget,
+      });
+    }
+    return rows;
+  })();
 
-  const metricLabel =
-    metric === "expense" ? "本月支出" : metric === "income" ? "本月收入" : "本月净现金流";
+  const confirmedRanked = useMemo(
+    () =>
+      categoryRows
+        .filter((r) => r.totalCents > 0)
+        .sort((a, b) => b.totalCents - a.totalCents),
+    [categoryRows],
+  );
+  const totalConfirmed = confirmedRanked.reduce(
+    (sum, r) => sum + r.totalCents,
+    0,
+  );
+  // Composition: every category, own color, no aggregate segment
+  // (§1.5/§6.1.4); shares under 2% still get a 3px segment.
+  const composition =
+    totalConfirmed > 0
+      ? confirmedRanked.map((r) => ({
+          category: r.category,
+          label: labelFor(r.category),
+          cents: r.totalCents,
+          color: metaFor(r.category).color,
+          share: r.totalCents / totalConfirmed,
+        }))
+      : null;
+
+  const allowance =
+    data?.monthlyBudgetCents != null
+      ? dailyAllowance(month, data.monthlyBudgetCents, total)
+      : null;
 
   return (
     <div>
       <div className="flex items-start justify-between gap-3">
-        <MonthCapsule month={month} onChange={onMonthChange} />
+        {view === "income" ? (
+          <button
+            type="button"
+            aria-label="返回总览"
+            onClick={() => setView("home")}
+            className="glass press-scale flex h-11 w-11 items-center justify-center rounded-full text-[var(--label)]"
+          >
+            <ChevronLeft size={22} aria-hidden />
+          </button>
+        ) : (
+          <MonthCapsule month={month} onChange={onMonthChange} />
+        )}
         <button
           type="button"
           aria-label="记一笔"
           onClick={onAdd}
-          className="glass press-scale flex h-11 w-11 items-center justify-center rounded-full text-[var(--text)]"
+          className="glass press-scale flex h-11 w-11 items-center justify-center rounded-full text-[var(--label)]"
         >
           <Plus size={22} aria-hidden />
         </button>
       </div>
 
-      <h1 className="mt-4 text-[34px] font-bold leading-tight text-[var(--text)]">
-        总览
+      <h1
+        className="mt-5 text-title-l font-bold text-[var(--label)]"
+        style={{ letterSpacing: "-0.02em" }}
+      >
+        {view === "income" ? "收入" : "总览"}
       </h1>
 
-      <div className="mt-4">
-        <Segmented
-          label="总览指标"
-          value={metric}
-          onChange={setMetric}
-          options={[
-            { value: "expense", label: "支出" },
-            { value: "income", label: "收入" },
-            { value: "net", label: "净值" },
-          ]}
-        />
-      </div>
-
-      {pendingItems.length > 0 && (
-        <button
-          type="button"
-          onClick={onOpenInbox}
-          aria-label={`${pendingItems.length} 笔待核实，去审核`}
-          className="card press-row mt-3 flex w-full items-center gap-2 px-4 py-3.5 text-left"
-        >
-          <span
-            aria-hidden
-            className="h-2.5 w-2.5 shrink-0 rounded-full"
-            style={{ background: "var(--accent)" }}
-          />
-          <span className="flex-1 text-[15px] text-[var(--text)]">
-            {pendingItems.length} 笔待核实 ·{" "}
-            <span className="tnum">{fmtMoney(pendingTotal)}</span>
-          </span>
-          <span className="flex items-center font-semibold text-[var(--accent)]">
-            审核
-            <ChevronRight size={16} aria-hidden />
-          </span>
-        </button>
-      )}
-
-      {/* main card */}
-      <section aria-label={metricLabel} className="card mt-3 p-4">
-        {overview.isPending ? (
-          <div className="space-y-3">
+      {view === "income" ? (
+        overview.isPending ? (
+          <div className="card mt-4 space-y-3 px-4 py-4">
             <div className="skeleton h-5 w-24" />
             <div className="skeleton h-10 w-48" />
             <div className="skeleton h-32 w-full" />
           </div>
-        ) : overview.error ? (
-          <p role="alert" className="text-sm" style={{ color: "var(--danger-text)" }}>
+        ) : overview.error || !data ? (
+          <p role="alert" className="card mt-4 px-4 py-5 text-callout" style={{ color: "var(--danger-text)" }}>
             本月数据加载失败，切换月份或下拉重试。
           </p>
         ) : (
-          <>
-            <div className="flex items-start justify-between gap-3">
-              <p className="text-[15px] text-[var(--dim)]">{metricLabel}</p>
-              {metric === "expense" && (
-                <div className="w-36">
+          <IncomeDetail
+            month={month}
+            data={data}
+            items={incomeTx.data?.items ?? []}
+            itemsPending={incomeTx.isPending}
+            onAdd={onAdd}
+            onOpenFlowDay={onOpenFlowDay}
+          />
+        )
+      ) : (
+        <>
+          {overview.isPending || pending.isPending ? (
+            <div className="skeleton mt-4 h-14 w-full" />
+          ) : data ? (
+            <AttentionCard rows={attentionRows} />
+          ) : null}
+
+          {/* expense main card */}
+          <section aria-label="本月支出" className="card mt-3 px-4 pb-5 pt-4">
+            {overview.isPending ? (
+              <div className="space-y-3">
+                <div className="skeleton h-5 w-24" />
+                <div className="skeleton h-10 w-48" />
+                <div className="skeleton h-32 w-full" />
+              </div>
+            ) : overview.error ? (
+              <p role="alert" className="text-callout" style={{ color: "var(--danger-text)" }}>
+                本月数据加载失败，切换月份或下拉重试。
+              </p>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-callout font-medium text-[var(--label-2)]">
+                    本月支出
+                  </p>
                   <Segmented
                     label="图表模式"
+                    variant="micro"
                     value={mode}
                     onChange={setMode}
                     options={[
@@ -553,337 +1108,249 @@ export function OverviewTab({
                     ]}
                   />
                 </div>
-              )}
-            </div>
-            <p
-              className="mt-1 text-4xl font-bold tracking-tight"
-              style={{
-                color:
-                  metric === "income" || (metric === "net" && total > 0)
-                    ? "var(--income)"
-                    : metric === "net" && total < 0
-                      ? "var(--expense)"
-                      : "var(--text)",
-              }}
-            >
-              <KpiMoney
-                cents={total}
-                prefix={
-                  (metric === "income" && total > 0) ||
-                  (metric === "net" && total > 0)
-                    ? "+"
-                    : ""
-                }
-              />
-            </p>
-            {metric === "expense" &&
-              (data?.monthlyBudgetCents != null ? (
-                (() => {
-                  const remaining =
-                    data.monthlyBudgetCents - data.totalExpenseCents;
-                  if (remaining < 0) {
-                    return (
-                      <p className="tnum mt-1.5 text-[15px] font-semibold" style={{ color: "var(--expense)" }}>
-                        已超月预算 {fmtMoney(-remaining)}
-                      </p>
-                    );
-                  }
-                  // Same denominator as the budget page (days left
-                  // after today; a future month counts the whole
-                  // month, the last day counts as one) so both pages
-                  // quote the same daily allowance. A past month has
-                  // no "还能花".
-                  const daysLeft = isCurrentMonth(month)
-                    ? Math.max(1, daysRemainingExcludingToday(month))
-                    : daysRemainingExcludingToday(month);
-                  if (daysLeft <= 0) return null;
-                  return (
-                    <p className="tnum mt-1.5 text-[15px] text-[var(--dim)]">
-                      每天还能花{" "}
-                      <span className="text-[17px] font-bold text-[var(--text)]">
-                        {fmtMoney(Math.floor(remaining / daysLeft))}
-                      </span>
-                      <span> · 还剩 {daysLeft} 天</span>
-                    </p>
-                  );
-                })()
-              ) : (
-                <p className="mt-1.5 text-[15px] text-[var(--dim)]">
-                  设置月预算后，这里显示每天还能花多少。
-                  <button
-                    type="button"
-                    onClick={onOpenBudget}
-                    className="ml-1 font-medium text-[var(--accent)]"
-                  >
-                    去设置
-                  </button>
-                </p>
-              ))}
-            {compareCapsule ? (
-              <p className="mt-2">
-                <span
-                  className="tnum inline-flex items-center rounded-full px-2.5 py-1 text-[13px] font-semibold"
-                  style={
-                    compareCapsule.good === null
-                      ? {
-                          background: "var(--surface-alt)",
-                          color: "var(--dim)",
-                        }
-                      : {
-                          background: `color-mix(in srgb, ${
-                            compareCapsule.good ? "var(--positive)" : "var(--expense)"
-                          } 15%, transparent)`,
-                          color: compareCapsule.good ? "var(--positive)" : "var(--expense)",
-                        }
-                  }
-                >
-                  {compareCapsule.text}
-                </span>
-              </p>
-            ) : (
-              prev &&
-              elapsed > 0 && (
-                <p className="tnum mt-1.5 text-[15px] text-[var(--dim)]">
-                  本月日均 {fmtMoney(dailyAverage)} · 下月起对比同期
-                </p>
-              )
-            )}
-            <div className="mt-4">
-              {mode === "cumulative" || metric !== "expense" ? (
-                <CumulativeChart
-                  month={month}
-                  current={currentCum}
-                  previous={prevCum}
-                  color={chartColor}
-                  budgetCents={
-                    metric === "expense"
-                      ? (data?.monthlyBudgetCents ?? null)
-                      : null
-                  }
-                />
-              ) : (
-                <Heatmap
-                  month={month}
-                  daily={data?.dailyExpenses ?? []}
-                  onSelectDay={onOpenFlowDay}
-                />
-              )}
-            </div>
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[13px] text-[var(--dim)]">
-              {mode === "daily" && metric === "expense" ? (
-                <span className="flex items-center gap-1.5">
-                  <span>少</span>
-                  {[0.18, 0.38, 0.58, 0.78, 1].map((a) => (
+                <div className="mt-1 flex flex-wrap items-center gap-2.5">
+                  <Money cents={total} tier="hero" />
+                  {hasBaseline && elapsed > 0 && diff !== 0 && (
                     <span
-                      key={a}
-                      aria-hidden
-                      className="h-3 w-3 rounded-[3px]"
-                      style={{
-                        background: `color-mix(in srgb, var(--accent) ${Math.round(a * 100)}%, var(--surface-alt))`,
-                      }}
-                    />
-                  ))}
-                  <span>多</span>
-                  <span className="tnum ml-1">
-                    · 单日最高{" "}
-                    {fmtMoney(
-                      Math.max(
-                        0,
-                        ...(data?.dailyExpenses ?? []).map((d) => d.totalCents),
-                      ),
-                    )}
-                  </span>
-                </span>
-              ) : (
-                <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="flex items-center gap-1.5 whitespace-nowrap">
-                    <span aria-hidden className="inline-block h-[3px] w-4 rounded" style={{ background: chartColor }} />
-                    本月
-                  </span>
-                  <span className="flex items-center gap-1.5 whitespace-nowrap">
-                    <span aria-hidden className="inline-block h-0 w-4 border-t-2 border-dashed" style={{ borderColor: "var(--last-month)" }} />
-                    {monthShort(prevMonth)}
-                  </span>
-                  {metric === "expense" && data?.monthlyBudgetCents ? (
-                    <span className="flex items-center gap-1.5 whitespace-nowrap">
-                      <span aria-hidden className="inline-block h-0 w-4 border-t-2 border-dashed" style={{ borderColor: "var(--warn)" }} />
-                      月预算
-                    </span>
-                  ) : null}
-                </span>
-              )}
-              {metric === "expense" &&
-                (data?.monthlyBudgetCents != null ? (
-                  <span className="tnum whitespace-nowrap">
-                    预算 {fmtMoney(data.monthlyBudgetCents)} ·{" "}
-                    {data.monthlyBudgetCents - data.totalExpenseCents >= 0
-                      ? `剩 ${fmtMoney(data.monthlyBudgetCents - data.totalExpenseCents)}`
-                      : `超 ${fmtMoney(data.totalExpenseCents - data.monthlyBudgetCents)}`}
-                  </span>
-                ) : null)}
-            </div>
-            {metric === "expense" && composition && (
-              <div className="mt-4">
-                <div
-                  className="flex h-3 w-full gap-[2px] overflow-hidden rounded-full"
-                  style={{ background: "var(--surface-alt)" }}
-                  role="img"
-                  aria-label={`分类构成：${composition.segments
-                    .map(
-                      (seg) =>
-                        `${seg.label} ${((seg.cents / composition.totalConfirmed) * 100).toFixed(1)}%`,
-                    )
-                    .join("，")}`}
-                >
-                  {composition.segments.map((seg) => {
-                    const drillable = seg.category !== "__other__";
-                    const pct =
-                      (seg.cents / composition.totalConfirmed) * 100;
-                    return (
-                      <button
-                        key={seg.category}
-                        type="button"
-                        disabled={!drillable}
-                        title={`${seg.label} ${pct.toFixed(1)}%`}
-                        aria-label={`${seg.label} ${pct < 1 ? "<1" : Math.round(pct)}%`}
-                        onClick={() => {
-                          if (drillable) onOpenCategory(seg.category);
-                        }}
-                        className="h-full min-h-0 shrink-0 rounded-[2px] disabled:cursor-default"
-                        style={{
-                          width: `${pct}%`,
-                          background: seg.color,
-                          minWidth: 5,
-                        }}
+                      className="tnum inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-footnote font-semibold"
+                      style={
+                        diff > 0
+                          ? {
+                              background:
+                                "color-mix(in srgb, var(--danger) 12%, transparent)",
+                              color: "var(--danger-text)",
+                            }
+                          : {
+                              background: "var(--surface-2)",
+                              color: "var(--label)",
+                            }
+                      }
+                    >
+                      {diff > 0 ? (
+                        <ArrowUp size={13} strokeWidth={2.75} aria-hidden />
+                      ) : (
+                        <ArrowDown size={13} strokeWidth={2.75} aria-hidden />
+                      )}
+                      比上月同期{diff > 0 ? "多" : "少"}花{" "}
+                      <Money
+                        cents={Math.abs(diff)}
+                        tone={diff > 0 ? "negative" : "expense"}
                       />
-                    );
-                  })}
+                    </span>
+                  )}
                 </div>
-                <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
-                  {composition.segments.map((seg) => {
-                    const drillable = seg.category !== "__other__";
-                    const pct =
-                      (seg.cents / composition.totalConfirmed) * 100;
-                    return (
-                      <li key={seg.category}>
-                        <button
-                          type="button"
-                          disabled={!drillable}
-                          title={`${seg.label} ${fmtMoney(seg.cents)}`}
-                          onClick={() => {
-                            if (drillable) onOpenCategory(seg.category);
+                {/* state sentence: daily allowance (§6.1.4) */}
+                {allowance === null ? (
+                  <p className="mt-2 flex flex-wrap items-center gap-2 text-callout text-[var(--label-2)]">
+                    设置月预算后，这里显示每天还能花多少
+                    <button
+                      type="button"
+                      onClick={onOpenBudget}
+                      className="hit font-semibold text-[var(--accent)]"
+                    >
+                      去设置
+                    </button>
+                  </p>
+                ) : allowance.overCents > 0 ? (
+                  <p
+                    className="mt-2 text-body font-semibold"
+                    style={{ color: "var(--danger-text)" }}
+                  >
+                    已超月预算{" "}
+                    <Money cents={allowance.overCents} tone="negative" />
+                  </p>
+                ) : allowance.perDayCents !== null ? (
+                  <p className="mt-2 text-body font-semibold text-[var(--label)]">
+                    每天还能花 <Money cents={allowance.perDayCents} /> · 还剩{" "}
+                    {allowance.daysLeft} 天
+                  </p>
+                ) : (
+                  <p className="mt-2 text-body font-semibold text-[var(--label)]">
+                    月预算内 · 还剩 <Money cents={allowance.remainingCents} />
+                  </p>
+                )}
+                {mode !== "daily" && (
+                  <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-micro font-semibold text-[var(--label-3)]">
+                    <span className="flex items-center gap-1.5 whitespace-nowrap">
+                      <span aria-hidden className="inline-block h-[2.5px] w-4 rounded-full" style={{ background: "var(--accent)" }} />
+                      本月
+                    </span>
+                    <span className="flex items-center gap-1.5 whitespace-nowrap">
+                      <span aria-hidden className="inline-block h-0 w-4 border-t-2 border-dashed" style={{ borderColor: "var(--last-month)" }} />
+                      {monthShort(prevMonth)}
+                    </span>
+                    {data?.monthlyBudgetCents ? (
+                      <span className="flex items-center gap-1.5 whitespace-nowrap">
+                        <span aria-hidden className="inline-block h-0 w-4 border-t-2 border-dashed" style={{ borderColor: "var(--label-3)" }} />
+                        月预算
+                      </span>
+                    ) : null}
+                  </div>
+                )}
+                <div className="mt-2">
+                  {mode === "cumulative" ? (
+                    <CumulativeChart
+                      month={month}
+                      current={currentCum}
+                      previous={prevCum}
+                      color="var(--accent)"
+                      budgetCents={data?.monthlyBudgetCents ?? null}
+                    />
+                  ) : (
+                    <DailyHeatmap
+                      month={month}
+                      daily={data?.dailyExpenses ?? []}
+                      onOpenFlowDay={onOpenFlowDay}
+                    />
+                  )}
+                </div>
+                {composition && (
+                  <div className="mt-4">
+                    <div
+                      className="flex h-1.5 w-full gap-[2px] overflow-hidden rounded-full"
+                      role="img"
+                      aria-label={`分类构成：${composition
+                        .map(
+                          (seg) =>
+                            `${seg.label} ${(seg.share * 100).toFixed(1)}%`,
+                        )
+                        .join("，")}`}
+                    >
+                      {composition.map((seg) => (
+                        <span
+                          key={seg.category}
+                          aria-hidden
+                          className="h-full shrink-0"
+                          style={{
+                            width: `calc(${seg.share * 100}% - 2px)`,
+                            background: seg.color,
+                            minWidth: seg.share < 0.02 ? 3 : undefined,
                           }}
-                          className="press-row flex items-center gap-1.5 rounded-lg px-1 py-0.5 text-xs text-[var(--dim)] disabled:cursor-default"
+                        />
+                      ))}
+                    </div>
+                    {/* legend: all categories, not tappable (§5.4) —
+                        the category list below is the tap target */}
+                    <div className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1">
+                      {composition.map((seg) => (
+                        <span
+                          key={seg.category}
+                          className="tnum inline-flex items-center gap-1 text-micro font-semibold text-[var(--label-2)]"
                         >
                           <span
                             aria-hidden
                             className="h-2 w-2 rounded-full"
                             style={{ background: seg.color }}
                           />
-                          {seg.label}
-                          <span className="tnum">
-                            {pct < 1 ? "<1%" : `${Math.round(pct)}%`}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
+                          {seg.label} {shareLabel(seg.cents, totalConfirmed)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
             )}
-          </>
-        )}
-      </section>
+          </section>
 
-      {/* categories */}
-      <div className="mt-6 flex items-end justify-between px-1">
-        <h2 className="text-xl font-bold text-[var(--text)]">分类</h2>
-        <button
-          type="button"
-          onClick={onOpenBudget}
-          className="flex items-center text-[15px] text-[var(--accent)]"
-          aria-label="去预算页"
-        >
-          预算
-          <ChevronRight size={16} aria-hidden />
-        </button>
-      </div>
-      <section aria-label="分类支出" className="card mt-3 overflow-hidden">
-        {overview.isPending && (
-          <div className="space-y-3 p-4">
-            <div className="skeleton h-14 w-full" />
-            <div className="skeleton h-14 w-full" />
-            <div className="skeleton h-14 w-full" />
-          </div>
-        )}
-        {data && categoryRows.length === 0 && (
-          <p className="px-4 py-6 text-sm text-[var(--dim)]">
-            本月还没有支出记录。
-          </p>
-        )}
-        <ul className="ios-list">
-          {categoryRows.map((row) => {
-            const limit = budgetMap.get(row.category) ?? null;
-            return (
-              <li key={row.category}>
+          {/* summary row: 收入 (tappable) / 结余 (not, this round) */}
+          <section aria-label="收入与结余" className="card mt-3 grid grid-cols-2 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setView("income")}
+              aria-label={`查看收入详情，本月收入 ${fmtMoney(income)}`}
+              className="press-row min-h-11 px-4 py-4 text-left"
+            >
+              <span className="block text-footnote text-[var(--label-2)]">
+                收入
+              </span>
+              <span className="mt-0.5 block">
+                <Money
+                  cents={income}
+                  tier="title"
+                  tone={income === 0 ? "muted" : "income"}
+                />
+              </span>
+            </button>
+            <div
+              className="px-4 py-4"
+              style={{ borderLeft: "0.5px solid var(--divider)" }}
+            >
+              <span className="block text-footnote text-[var(--label-2)]">
+                结余
+              </span>
+              <span className="mt-0.5 block">
+                <Money
+                  cents={balance}
+                  tier="title"
+                  tone={
+                    balance > 0
+                      ? "income"
+                      : balance < 0
+                        ? "negative"
+                        : "muted"
+                  }
+                  sign="always"
+                />
+              </span>
+            </div>
+          </section>
+
+          {/* category list, all shown */}
+          <section
+            aria-label="分类构成"
+            className="card mt-3 overflow-hidden pb-2 pt-4"
+          >
+            <div className="flex items-center justify-between px-4">
+              <h2 className="text-footnote font-medium text-[var(--label-3)]">
+                分类构成
+              </h2>
+              <button
+                type="button"
+                onClick={onOpenBudget}
+                className="hit flex items-center text-footnote font-medium text-[var(--accent)]"
+                aria-label="去预算页"
+              >
+                预算
+                <ChevronRight size={14} aria-hidden />
+              </button>
+            </div>
+            {overview.isPending ? (
+              <div className="space-y-3 px-4 pb-3 pt-4">
+                <div className="skeleton h-14 w-full" />
+                <div className="skeleton h-14 w-full" />
+                <div className="skeleton h-14 w-full" />
+              </div>
+            ) : data && categoryRows.length === 0 ? (
+              <div className="px-4 py-6">
+                <p className="text-callout text-[var(--label-2)]">
+                  本月还没有支出记录
+                </p>
                 <button
                   type="button"
-                  onClick={() => onOpenCategory(row.category)}
-                  aria-label={`查看 ${labelFor(row.category)} 分类明细${row.pendingCount > 0 ? `，${row.pendingCount} 笔待核实` : ""}`}
-                  className="press-row w-full px-4 py-2.5 text-left"
+                  onClick={onAdd}
+                  className="press-scale mt-3 min-h-11 rounded-full bg-[var(--accent)] px-5 py-2.5 text-callout font-semibold text-[var(--on-accent)]"
                 >
-                  <span className="flex items-center gap-3">
-                    <CategoryIcon category={row.category} size={40} />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-baseline justify-between gap-3">
-                        <span className="flex min-w-0 items-center gap-1.5 text-[15px] font-medium text-[var(--text)]">
-                          <span className="truncate">
-                            {labelFor(row.category)}
-                          </span>
-                          {row.pendingCount > 0 && (
-                            <span
-                              aria-hidden
-                              title={`${row.pendingCount} 笔待核实`}
-                              className="h-2 w-2 shrink-0 rounded-full bg-[var(--warn)]"
-                            />
-                          )}
-                        </span>
-                        <span className="tnum shrink-0 text-[17px] font-semibold text-[var(--text)]">
-                          {fmtMoney(row.totalCents)}
-                        </span>
-                      </span>
-                      {limit !== null && (
-                        <span
-                          className="relative mt-2 block h-1.5 overflow-hidden rounded-full"
-                          style={{ background: "var(--surface-alt)" }}
-                        >
-                          <span
-                            className="block h-full rounded-full"
-                            style={{
-                              width: `${Math.max(0, Math.min(100, (row.totalCents / limit) * 100))}%`,
-                              background: budgetBarColor(row.totalCents, limit, row.category),
-                            }}
-                          />
-                          {isCurrentMonth(month) && (
-                            <span
-                              aria-hidden
-                              className="absolute top-0 h-full w-[2px] bg-white"
-                              style={{
-                                left: `calc(${monthTimeProgress(month) * 100}% - 1px)`,
-                                boxShadow: "0 0 2px rgba(0,0,0,0.45)",
-                              }}
-                            />
-                          )}
-                        </span>
-                      )}
-                    </span>
-                  </span>
+                  记一笔
                 </button>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
+              </div>
+            ) : (
+              <ul className="mt-1.5">
+                {categoryRows.map((row, idx) => (
+                  <CategoryCompositionRow
+                    key={row.category}
+                    row={row}
+                    totalConfirmed={totalConfirmed}
+                    capCents={capMap.get(row.category) ?? null}
+                    month={month}
+                    divider={idx > 0}
+                    onOpen={onOpenCategory}
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+        </>
+      )}
     </div>
   );
 }
