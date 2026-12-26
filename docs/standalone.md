@@ -53,6 +53,17 @@ bun standalone/server.ts
 - 数据库默认在 `data/app.db`（已在 `.gitignore` 中），首次启动自动建库并跑完 `drizzle/` 的全部迁移。
 - 可选环境变量：`JLEDGER_PORT`（默认 8787）、`JLEDGER_HOST`（默认 `127.0.0.1`，见第 9 节）、`JLEDGER_DB`（数据库路径；网页服务和 MCP 服务必须指向同一个文件）。
 
+### 先看演示数据（可选）
+
+想先看效果再决定，用虚构演示账本（独立数据库文件，不碰正式账本）：
+
+```bash
+bun standalone/demo.ts            # 生成 data/demo.db，全部虚构数据
+JLEDGER_DB=data/demo.db bun standalone/server.ts
+```
+
+演示场景：Maple Club 上期账单 $800、本月消费 $320、已付 $300，待付 $500、总欠 $820；收件箱里有一笔 $200 付款等你放行，放行后待付变 $300、本月支出不变。demo 命令拒绝写入已有交易的数据库；删掉 `data/demo.db` 即可重来。正式使用时不带 `JLEDGER_DB` 启动，账本从空开始。
+
 ## 5. 首次设置
 
 - 确认币种：当前界面金额符号与个别文案按加元（CAD）写死。非加元用户金额数值照常记录，但界面会显示 CAD 字样；币种设置项在后续版本处理。

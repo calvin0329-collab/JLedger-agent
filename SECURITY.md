@@ -3,8 +3,13 @@
 JLedger is a personal household ledger. This repository contains code only —
 no real financial data, credentials, or personal information.
 
-If you find a security issue (for example, a way for ledger data to leak
-outside the owner's Space, or an injection flaw in the server actions),
-please open a GitHub issue describing the problem without including any real
-financial data. Do not post account numbers, receipts, or credentials in
-issues or pull requests.
+## Reporting a vulnerability
+
+Please report security issues privately through GitHub's private
+vulnerability reporting: on the repository page, open the **Security** tab
+and choose **Report a vulnerability**. Do not open a public issue for a
+security problem (for example, a way for ledger data to leak outside the
+owner's Space, or an injection flaw in the server actions).
+
+Never include real financial data in a report: no account numbers, receipts,
+statements, or credentials. Describe the issue with fictional numbers.
