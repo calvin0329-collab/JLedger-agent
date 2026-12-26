@@ -17,6 +17,13 @@ export const accounts = sqliteTable("accounts", {
     enum: ["cash", "investment", "credit_card", "liability"],
   }).notNull(),
   openingBalanceCents: integer("opening_balance_cents").notNull().default(0),
+  /** Day the opening balance is as of (YYYY-MM-DD). Only confirmed
+   * transactions effective after this day move the balance, so a
+   * charge account can start tracking mid-history without double
+   * counting what the opening balance already includes. Null (every
+   * account created before this column existed) keeps the original
+   * behaviour: all confirmed transactions count. */
+  openingDate: text("opening_date"),
   archived: integer("archived").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
@@ -35,8 +42,12 @@ export const transactions = sqliteTable("transactions", {
   note: text("note").notNull().default(""),
   accountId: integer("account_id"),
   toAccountId: integer("to_account_id"),
-  /** Local calendar day, YYYY-MM-DD. */
+  /** Local calendar day, YYYY-MM-DD. Statistics group by this day. */
   date: text("date").notNull(),
+  /** Day the charge/payment actually posted to its account, when that
+   * differs from `date` (late posting). Account balances and amounts
+   * due use postedDate ?? date; statistics never do. */
+  postedDate: text("posted_date"),
   /** Optional local time, HH:MM. */
   time: text("time"),
   status: text("status", { enum: ["pending", "confirmed"] })
@@ -53,6 +64,26 @@ export const transactions = sqliteTable("transactions", {
    * category or rejecting the transaction drops the proposal. */
   proposedCategory: text("proposed_category"),
   proposedSubcategory: text("proposed_subcategory"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+/** One issued statement for a charge/credit account. The amount due
+ * is computed live from the latest statement: its balance (or the
+ * minimum due, when set) minus confirmed payments posted after the
+ * statement date, plus payments that bounced back. A newer statement
+ * already includes any unpaid remainder, so only the latest counts. */
+export const statements = sqliteTable("statements", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  accountId: integer("account_id").notNull(),
+  /** Closing day, YYYY-MM-DD. */
+  statementDate: text("statement_date").notNull(),
+  /** Payment deadline, YYYY-MM-DD. */
+  dueDate: text("due_date").notNull(),
+  balanceCents: integer("balance_cents").notNull(),
+  /** Null means the full statement balance is due. */
+  minimumDueCents: integer("minimum_due_cents"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),

@@ -36,6 +36,13 @@
       "when": 1797051404043,
       "tag": "0005_dynamic_categories_rules_proposals",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1798311071960,
+      "tag": "0006_payable_accounts",
+      "breakpoints": true
     }
   ]
 }

@@ -27,6 +27,7 @@ JLedger 住在用户的个人 AI agent（Muse Space）里：对话/小票照片/
 - 手动记一笔：商户优先、即时智能分类建议、更多字段折叠
 - 总览显示每天还能花多少；分类名统一纯中文
 - 预算上限、净值账户与快照、分类管理（改名/合并/删除，历史自动迁移）
+- 赊账和信用卡：消费当天记支出，还款记转账，不会重复算。总览分开显示『本月花了』和『待付账单』。付款也要你放行才生效。JLedger 不会替你付款。
 - 分类整理待审批：合并闲置小类、未分类建新类、可能分错的历史笔
 
 ## 结构
@@ -51,6 +52,8 @@ React 19 + TypeScript + Tailwind CSS 4（前端），server actions + Drizzle OR
 
 ## English
 JLedger is an AI household ledger that lives inside your personal AI agent: tell it what you spent, snap a receipt, or forward an invoice — it classifies everything, learns your habits, and files each entry into a review inbox. You only approve. Pending entries never count in any statistic until you approve them.
+
+Charge accounts and credit cards: a charge is recorded as an expense the day it happens, and paying the statement is a transfer, so nothing is counted twice. The overview shows "spent this month" and "statement due" as separate numbers. Payments also wait for your approval to take effect. JLedger never pays a bill for you.
 
 ## License
 MIT — see [LICENSE](LICENSE).

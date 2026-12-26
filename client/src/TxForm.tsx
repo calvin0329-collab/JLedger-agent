@@ -222,6 +222,7 @@ export function TxForm({
       merchant: merchant.trim(),
       note: note.trim(),
       date,
+      postedDate: null,
       time: null,
       accountId: accountId ? Number(accountId) : null,
       toAccountId: type === "transfer" && toAccountId ? Number(toAccountId) : null,

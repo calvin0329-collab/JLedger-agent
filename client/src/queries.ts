@@ -29,6 +29,7 @@ export function invalidateTx(queryClient: QueryClient): void {
     ["categoryDetail"],
     ["spotlightSearch"],
     ["netWorth"],
+    ["payables"],
     ["categories"],
     ["categoryProposals"],
   ]);
@@ -45,6 +46,7 @@ export function invalidateTxAdded(queryClient: QueryClient): void {
     ["categoryDetail"],
     ["spotlightSearch"],
     ["netWorth"],
+    ["payables"],
   ]);
 }
 
@@ -72,7 +74,7 @@ export function invalidateBudget(queryClient: QueryClient): void {
 /** Account add / calibrate / delete: net-worth page, plus flow rows
  * that name the account. */
 export function invalidateAccounts(queryClient: QueryClient): void {
-  invalidate(queryClient, [["netWorth"], ["flow"]]);
+  invalidate(queryClient, [["netWorth"], ["payables"], ["flow"]]);
 }
 
 /** Taxonomy changed (create / rename / merge / delete category or

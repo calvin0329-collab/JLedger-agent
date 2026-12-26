@@ -1,10 +1,13 @@
 // Standalone MCP server (stdio): the agent-facing surface.
 //
-// Exactly 7 tools. Agents may file entries into the review inbox and
-// read the ledger; they may NOT approve, edit confirmed entries, or
-// write confirmed rows directly — approval is the user's, in the web
-// UI. addTransaction / updateTransaction / approve* are deliberately
-// not exposed. See docs/standalone.md.
+// Exactly 8 tools. MCP does not provide an approve tool: agents may
+// file entries into the review inbox and read the ledger, and
+// approval happens in the web UI. addTransaction /
+// updateTransaction / approve* / recordStatement /
+// attachTransactionsToAccount are deliberately not exposed. Note an
+// agent that can run local commands can still bypass this surface
+// (direct database access); hard isolation needs a separate OS user
+// or machine. See docs/standalone.md.
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -41,6 +44,7 @@ const READ_TOOLS = [
   "getMonthOverview",
   "getTaxonomy",
   "suggestCategory",
+  "getAccountPayables",
 ] as const;
 
 for (const name of READ_TOOLS) {
@@ -66,7 +70,7 @@ server.registerTool(
   {
     description:
       `${Actions.submitForReview.description} ` +
-      "Standalone contract: externalId is REQUIRED and must be stable across retries (email id, file hash, or statement row id); the same externalId files exactly once and a repeat returns {duplicate:true}. Entries always land pending — there is no status field and no way to file a confirmed entry. For expenses, pass category \"Uncategorized\" unless suggestCategory or the user gave a category: an explicit category skips the user's learned classification rules. Income and transfers have no auto-classification and need an explicit category. lineItems may be empty; if present they must sum exactly to amountCents or the submission is rejected — never invent a line to force the sum. A same-type/same-amount entry within 3 days is returned in possibleDuplicates but still filed for the user to judge.",
+      "Standalone contract: externalId is REQUIRED and must be stable across retries (email id, file hash, or statement row id); the same externalId files exactly once and a repeat returns {duplicate:true}. Entries submitted through this tool always land pending — there is no status field. For expenses, pass category \"Uncategorized\" unless suggestCategory or the user gave a category: an explicit category skips the user's learned classification rules. Income and transfers have no auto-classification and need an explicit category. lineItems may be empty; if present they must sum exactly to amountCents or the submission is rejected — never invent a line to force the sum. A same-type/same-amount entry within 3 days is returned in possibleDuplicates but still filed for the user to judge.",
     inputSchema: {
       externalId: z
         .string()

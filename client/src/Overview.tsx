@@ -879,6 +879,13 @@ export function OverviewTab({
     queryKey: ["pending"],
     queryFn: () => api.listPending({}),
   });
+  const payables = useQuery({
+    queryKey: ["payables"],
+    queryFn: () => api.getAccountPayables({}),
+  });
+  const dueAccounts = (payables.data?.accounts ?? []).filter(
+    (a) => a.dueCents > 0,
+  );
   const incomeTx = useQuery({
     queryKey: ["incomeTx", month],
     queryFn: () =>
@@ -1169,6 +1176,24 @@ export function OverviewTab({
                     月预算内 · 还剩 <Money cents={allowance.remainingCents} />
                   </p>
                 )}
+                {isCurrentMonth(month) &&
+                  dueAccounts.map((a) => (
+                    <p
+                      key={a.id}
+                      className="mt-2 text-body font-semibold"
+                      style={{
+                        color: a.overdue
+                          ? "var(--danger-text)"
+                          : "var(--label)",
+                      }}
+                    >
+                      待付账单 <Money cents={a.dueCents} /> · {a.name}
+                      {a.dueDate
+                        ? ` · ${Number.parseInt(a.dueDate.slice(5, 7), 10)}月${Number.parseInt(a.dueDate.slice(8), 10)}日到期`
+                        : ""}
+                      {a.overdue ? " · 已逾期" : ""}
+                    </p>
+                  ))}
                 {mode !== "daily" && (
                   <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-micro font-semibold text-[var(--label-3)]">
                     <span className="flex items-center gap-1.5 whitespace-nowrap">

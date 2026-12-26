@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard, Landmark, Plus, TrendingUp, Wallet } from "lucide-react";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
-import { api, type ApiResponse } from "./api";
+import { api } from "./api";
 import {
   centsToDollarInput,
   currentMonth,
@@ -22,8 +22,35 @@ import {
 import { BottomSheet, ErrorNote, Money } from "./ui";
 import { invalidateAccounts } from "./queries";
 
-type NetWorth = ApiResponse<typeof api, "getNetWorth">;
-type Account = NetWorth["accounts"][number];
+// Explicit shapes mirroring the server's accountOut / getNetWorth
+// response (the derived ApiResponse type collapses to never under
+// the standalone SDK shim, which would hide real field typos).
+type Account = {
+  id: number;
+  name: string;
+  kind: AccountKind;
+  balanceCents: number;
+  openingDate: string | null;
+  dueCents: number;
+  dueDate: string | null;
+  overdue: boolean;
+  latestStatement: {
+    id: number;
+    accountId: number;
+    statementDate: string;
+    dueDate: string;
+    balanceCents: number;
+    minimumDueCents: number | null;
+  } | null;
+};
+type NetWorth = {
+  netWorthCents: number | null;
+  cashCents: number;
+  investmentCents: number;
+  creditCardCents: number;
+  liabilityCents: number;
+  accounts: Account[];
+};
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -127,6 +154,20 @@ function AccountRow({ account }: { account: Account }) {
           </span>
           <span className="mt-0.5 block text-footnote text-[var(--label-2)]">
             {KIND_ZH[account.kind]}
+            {account.dueCents > 0 && (
+              <span
+                style={
+                  account.overdue ? { color: "var(--danger-text)" } : undefined
+                }
+              >
+                {" · 待付 "}
+                <Money cents={account.dueCents} />
+                {account.dueDate
+                  ? ` · ${Number.parseInt(account.dueDate.slice(5, 7), 10)}月${Number.parseInt(account.dueDate.slice(8), 10)}日到期`
+                  : ""}
+                {account.overdue ? " · 已逾期" : ""}
+              </span>
+            )}
           </span>
         </span>
         <Money
@@ -195,9 +236,233 @@ function AccountRow({ account }: { account: Account }) {
             把余额对齐到真实数字（信用卡/负债填当前欠款）。
           </p>
           <ErrorNote message={error} />
+          {(account.kind === "credit_card" ||
+            account.kind === "liability") && (
+            <>
+              <StatementForm account={account} />
+              <AttachForm account={account} />
+            </>
+          )}
         </div>
       )}
     </li>
+  );
+}
+
+
+// ---------- statement entry + bulk attach (payable accounts) ----------
+
+function StatementForm({ account }: { account: Account }) {
+  const queryClient = useQueryClient();
+  const [balanceText, setBalanceText] = useState("");
+  const [statementDate, setStatementDate] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [minimumText, setMinimumText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+
+  const record = useMutation({
+    mutationFn: async (args: Parameters<typeof api.recordStatement>[0]) =>
+      await api.recordStatement(args),
+    onSuccess: () => {
+      invalidateAccounts(queryClient);
+      setDone(true);
+      setError(null);
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "录入失败"),
+  });
+
+  const inputCls =
+    "tnum min-h-11 w-full rounded-lg border border-transparent px-2 py-1.5 text-callout text-[var(--label)]";
+  const inputStyle = { background: "var(--surface-2)" };
+  return (
+    <div className="mt-3">
+      <p className="text-callout font-medium text-[var(--label)]">录入账单</p>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <label className="block">
+          <span className="mb-1 block text-footnote text-[var(--label-2)]">
+            账单余额
+          </span>
+          <input
+            aria-label="账单余额"
+            inputMode="decimal"
+            placeholder="0.00"
+            value={balanceText}
+            onChange={(e) => setBalanceText(e.target.value)}
+            className={inputCls}
+            style={inputStyle}
+          />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-footnote text-[var(--label-2)]">
+            最低还款（可选）
+          </span>
+          <input
+            aria-label="最低还款"
+            inputMode="decimal"
+            placeholder="全额"
+            value={minimumText}
+            onChange={(e) => setMinimumText(e.target.value)}
+            className={inputCls}
+            style={inputStyle}
+          />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-footnote text-[var(--label-2)]">
+            账单日
+          </span>
+          <input
+            aria-label="账单日"
+            type="date"
+            value={statementDate}
+            onChange={(e) => setStatementDate(e.target.value)}
+            className={inputCls}
+            style={inputStyle}
+          />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-footnote text-[var(--label-2)]">
+            到期日
+          </span>
+          <input
+            aria-label="到期日"
+            type="date"
+            value={dueDate}
+            onChange={(e) => setDueDate(e.target.value)}
+            className={inputCls}
+            style={inputStyle}
+          />
+        </label>
+      </div>
+      <button
+        type="button"
+        disabled={record.isPending}
+        onClick={() => {
+          const balance = parseDollarsToCents(balanceText);
+          const minimum =
+            minimumText.trim() === ""
+              ? null
+              : parseDollarsToCents(minimumText);
+          if (balance === null || balance < 0) {
+            setError("账单余额填数字金额");
+            return;
+          }
+          if (minimumText.trim() !== "" && (minimum === null || minimum < 0)) {
+            setError("最低还款填数字金额，或留空表示全额");
+            return;
+          }
+          if (!statementDate || !dueDate) {
+            setError("账单日和到期日都要填");
+            return;
+          }
+          setDone(false);
+          record.mutate({
+            accountId: account.id,
+            statementDate,
+            dueDate,
+            balanceCents: balance,
+            minimumDueCents: minimum,
+          });
+        }}
+        className="mt-2 min-h-11 rounded-full bg-[var(--accent)] px-4 py-1.5 text-callout font-medium text-[var(--on-accent)] disabled:opacity-50"
+      >
+        保存账单
+      </button>
+      {done && (
+        <span className="ml-2 text-callout text-[var(--label-2)]">已保存</span>
+      )}
+      <ErrorNote message={error} />
+    </div>
+  );
+}
+
+function AttachForm({ account }: { account: Account }) {
+  const queryClient = useQueryClient();
+  const [keyword, setKeyword] = useState(account.name);
+  const [found, setFound] = useState<number[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(0);
+
+  const attach = useMutation({
+    mutationFn: async (ids: number[]) =>
+      await api.attachTransactionsToAccount({
+        transactionIds: ids,
+        accountId: account.id,
+      }),
+    onSuccess: (r) => {
+      invalidateAccounts(queryClient);
+      setDone(r.updated);
+      setFound(null);
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "挂账失败"),
+  });
+
+  return (
+    <div className="mt-3">
+      <p className="text-callout font-medium text-[var(--label)]">
+        把已有消费挂到此账户
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <input
+          aria-label="商户关键词"
+          value={keyword}
+          onChange={(e) => {
+            setKeyword(e.target.value);
+            setFound(null);
+            setDone(0);
+          }}
+          className="min-h-11 w-40 rounded-lg border border-transparent px-2 py-1.5 text-callout text-[var(--label)]"
+          style={{ background: "var(--surface-2)" }}
+        />
+        <button
+          type="button"
+          onClick={async () => {
+            setError(null);
+            setDone(0);
+            try {
+              const r = await api.searchTransactions({ query: keyword.trim() });
+              setFound(
+                r.items
+                  .filter(
+                    (t) =>
+                      t.type === "expense" &&
+                      t.accountId === null &&
+                      t.status === "confirmed",
+                  )
+                  .map((t) => t.id),
+              );
+            } catch (e) {
+              setError(e instanceof Error ? e.message : "搜索失败");
+            }
+          }}
+          className="min-h-11 rounded-full px-4 py-1.5 text-callout font-medium text-[var(--label)]"
+          style={{ background: "var(--surface-2)" }}
+        >
+          查找未挂账消费
+        </button>
+        {found !== null &&
+          (found.length > 0 ? (
+            <button
+              type="button"
+              disabled={attach.isPending}
+              onClick={() => attach.mutate(found)}
+              className="min-h-11 rounded-full bg-[var(--accent)] px-4 py-1.5 text-callout font-medium text-[var(--on-accent)] disabled:opacity-50"
+            >
+              挂账 {found.length} 笔
+            </button>
+          ) : (
+            <span className="text-callout text-[var(--label-2)]">
+              没有未挂账的
+            </span>
+          ))}
+        {done > 0 && (
+          <span className="text-callout text-[var(--label-2)]">
+            已挂账 {done} 笔
+          </span>
+        )}
+      </div>
+      <ErrorNote message={error} />
+    </div>
   );
 }
 
@@ -208,6 +473,7 @@ function AddAccountForm({ onDone }: { onDone: () => void }) {
   const [name, setName] = useState("");
   const [kind, setKind] = useState<AccountKind>("cash");
   const [balanceText, setBalanceText] = useState("");
+  const [openingDate, setOpeningDate] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const add = useMutation({
@@ -236,7 +502,12 @@ function AddAccountForm({ onDone }: { onDone: () => void }) {
       cents = parsed;
     }
     setError(null);
-    add.mutate({ name: name.trim(), kind, openingBalanceCents: cents });
+    add.mutate({
+      name: name.trim(),
+      kind,
+      openingBalanceCents: cents,
+      openingDate: openingDate || null,
+    });
   }
 
   const inputCls =
@@ -297,8 +568,22 @@ function AddAccountForm({ onDone }: { onDone: () => void }) {
           />
         </div>
       </div>
+      <div className="mt-3">
+        <label htmlFor="acct-opening-date" className="mb-1 block text-callout text-[var(--label-2)]">
+          余额截至日期（可选）
+        </label>
+        <input
+          id="acct-opening-date"
+          aria-label="余额截至日期"
+          type="date"
+          value={openingDate}
+          onChange={(e) => setOpeningDate(e.target.value)}
+          className={`${inputCls} tnum sm:w-56`}
+          style={inputStyle}
+        />
+      </div>
       <p className="mt-2 text-callout text-[var(--label-2)]">
-        信用卡和负债填目前欠款金额；之后记的账会自动增减。
+        信用卡和负债填目前欠款金额；填了截至日期，只有那天之后的账会增减余额。
       </p>
       <ErrorNote message={error} />
       <div className="mt-3 flex gap-2">
@@ -493,18 +778,20 @@ export function NetWorthTab() {
       void queryClient.invalidateQueries({ queryKey: ["netWorthHistory"] }),
   });
 
-  const data = netWorth.data;
+  const data = netWorth.data as NetWorth | undefined;
   const hasAccounts = (data?.accounts.length ?? 0) > 0;
 
-  // Record this month's real reading once per page open, but only once
-  // accounts exist — an empty ledger has no net worth to record.
+  // Record this month's real reading once per page open, but only
+  // when a net worth exists — with no asset account there is nothing
+  // to record (the server also refuses to write in that case).
+  const hasNetWorth = data?.netWorthCents != null;
   useEffect(() => {
-    if (hasAccounts && !recordedRef.current) {
+    if (hasNetWorth && !recordedRef.current) {
       recordedRef.current = true;
       record.mutate();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasAccounts]);
+  }, [hasNetWorth]);
 
   const snapshots = history.data?.snapshots ?? [];
   const thisMonth = currentMonth();
@@ -587,12 +874,16 @@ export function NetWorthTab() {
               className="text-callout font-medium"
               style={{ color: "var(--on-accent)" }}
             >
-              净资产 (CAD)
+              {data.netWorthCents !== null ? "净资产 (CAD)" : "负债小计 (CAD)"}
             </p>
             <p className="mt-1">
-              <Money cents={data.netWorthCents} tier="hero" tone="on-brand" />
+              <Money
+                cents={data.netWorthCents ?? liabilityTotal}
+                tier="hero"
+                tone="on-brand"
+              />
             </p>
-            {monthDelta !== null && (
+            {data.netWorthCents !== null && monthDelta !== null && (
               <p className="mt-2">
                 <span
                   className="tnum inline-flex items-center rounded-full px-2.5 py-1 text-footnote font-semibold"

@@ -10,6 +10,13 @@
 //  - Transfers (credit-card repayments, account-to-account moves) adjust
 //    account balances but never count as spending/income and never appear
 //    on the Sankey expense side.
+//  - Charge/credit accounts: a charge is an expense on the day it
+//    happens (it counts in that month and against the budget); paying
+//    the statement later is a transfer into the account, never a
+//    second expense. "This month's spending", "amount due" (latest
+//    statement minus payments since) and "total owed" (account
+//    balance) are three different numbers, computed live from
+//    confirmed rows only. This code never pays a bill for the user.
 //  - Categories come from the fixed taxonomy in constants.ts.
 
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
@@ -56,11 +63,12 @@ const TX_QUERY_KEYS = [
   ["categoryDetail"],
   ["spotlightSearch"],
   ["netWorth"],
+  ["payables"],
   ["categories"],
   ["categoryProposals"],
 ] as const;
 const BUDGET_QUERY_KEYS = [["overview"]] as const;
-const ACCOUNT_QUERY_KEYS = [["netWorth"], ["flow"]] as const;
+const ACCOUNT_QUERY_KEYS = [["netWorth"], ["payables"], ["flow"]] as const;
 const TAXONOMY_QUERY_KEYS = [
   ["categories"],
   ["pending"],
@@ -103,6 +111,7 @@ const txOut = z.object({
   accountId: z.number().nullable(),
   toAccountId: z.number().nullable(),
   date: z.string(),
+  postedDate: z.string().nullable(),
   time: z.string().nullable(),
   status: z.enum(["pending", "confirmed"]),
   source: z.string(),
@@ -113,11 +122,29 @@ const txOut = z.object({
 });
 type TxOut = z.infer<typeof txOut>;
 
+const statementOut = z.object({
+  id: z.number(),
+  accountId: z.number(),
+  statementDate: z.string(),
+  dueDate: z.string(),
+  balanceCents: z.number(),
+  minimumDueCents: z.number().nullable(),
+});
+type StatementOut = z.infer<typeof statementOut>;
+
 const accountOut = z.object({
   id: z.number(),
   name: z.string(),
   kind: z.enum(ACCOUNT_KINDS),
+  /** For credit_card/liability this is the total owed (negative =
+   * prepaid); for cash/investment it is the balance. */
   balanceCents: z.number(),
+  openingDate: z.string().nullable(),
+  /** Amount due on the latest statement, after payments since. */
+  dueCents: z.number(),
+  dueDate: z.string().nullable(),
+  overdue: z.boolean(),
+  latestStatement: statementOut.nullable(),
 });
 type AccountOut = z.infer<typeof accountOut>;
 
@@ -166,6 +193,7 @@ function toTxOut(row: TxRow): TxOut {
     accountId: row.accountId,
     toAccountId: row.toAccountId,
     date: row.date,
+    postedDate: row.postedDate ?? null,
     time: row.time,
     status: row.status,
     source: row.source,
@@ -240,6 +268,46 @@ function balanceDelta(
   return 0;
 }
 
+/** Local calendar day, YYYY-MM-DD (for overdue checks). */
+function todayStr(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/** The day a transaction moves its account: when it posted, else the
+ * day it happened. Statistics always use `date` instead. */
+function effectiveDate(tx: Pick<TxRow, "date" | "postedDate">): string {
+  return tx.postedDate ?? tx.date;
+}
+
+type StatementRow = typeof schema.statements.$inferSelect;
+
+function toStatementOut(row: StatementRow): StatementOut {
+  return {
+    id: row.id,
+    accountId: row.accountId,
+    statementDate: row.statementDate,
+    dueDate: row.dueDate,
+    balanceCents: row.balanceCents,
+    minimumDueCents: row.minimumDueCents ?? null,
+  };
+}
+
+/**
+ * Every active account with its live balance and amount due.
+ * Balance = opening balance + confirmed transactions; when the
+ * account has an openingDate, only transactions effective after that
+ * day count (the opening balance already includes everything up to
+ * it). Accounts without an openingDate — all accounts created before
+ * payable tracking existed — count every confirmed transaction,
+ * exactly as before, so an upgraded ledger's net worth does not move.
+ * Amount due comes from the latest statement only (a newer statement
+ * already includes any unpaid remainder): statement balance (or the
+ * minimum due when set) minus confirmed payments posted after the
+ * statement date, plus payments that bounced back out, floored at 0.
+ * Pending rows count nowhere.
+ */
 async function loadAccountsWithBalances(ctx: Ctx): Promise<AccountOut[]> {
   const db = ctx.db<typeof schema>();
   const accountRows = await db
@@ -251,13 +319,65 @@ async function loadAccountsWithBalances(ctx: Ctx): Promise<AccountOut[]> {
     .select()
     .from(schema.transactions)
     .where(eq(schema.transactions.status, "confirmed"));
+  const statementRows = await db
+    .select()
+    .from(schema.statements)
+    .orderBy(asc(schema.statements.statementDate), asc(schema.statements.id));
+  const latestByAccount = new Map<number, StatementRow>();
+  for (const s of statementRows) latestByAccount.set(s.accountId, s);
+  const today = todayStr();
   return accountRows.map((a) => {
     let balance = a.openingBalanceCents;
     for (const tx of confirmed) {
+      if (a.openingDate && effectiveDate(tx) <= a.openingDate) continue;
       balance += balanceDelta(tx, a.id, a.kind);
     }
-    return { id: a.id, name: a.name, kind: a.kind, balanceCents: balance };
+    const latest = latestByAccount.get(a.id) ?? null;
+    let dueCents = 0;
+    if (latest) {
+      let due = latest.minimumDueCents ?? latest.balanceCents;
+      for (const tx of confirmed) {
+        if (tx.type !== "transfer") continue;
+        if (effectiveDate(tx) <= latest.statementDate) continue;
+        if (tx.toAccountId === a.id) due -= tx.amountCents;
+        else if (tx.accountId === a.id) due += tx.amountCents;
+      }
+      dueCents = Math.max(0, due);
+    }
+    return {
+      id: a.id,
+      name: a.name,
+      kind: a.kind,
+      balanceCents: balance,
+      openingDate: a.openingDate ?? null,
+      dueCents,
+      dueDate: latest?.dueDate ?? null,
+      overdue: dueCents > 0 && latest !== null && latest.dueDate < today,
+      latestStatement: latest ? toStatementOut(latest) : null,
+    };
   });
+}
+
+/**
+ * Both ends of a transfer (and any account a transaction names) must
+ * be real accounts. Approving a payment into a nonexistent account
+ * would silently drop the money from every balance.
+ */
+async function assertAccountsExist(
+  ctx: Ctx,
+  ids: (number | null | undefined)[],
+): Promise<void> {
+  const wanted = [...new Set(ids.filter((i): i is number => i != null))];
+  if (wanted.length === 0) return;
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select({ id: schema.accounts.id })
+    .from(schema.accounts)
+    .where(inArray(schema.accounts.id, wanted));
+  const found = new Set(rows.map((r) => r.id));
+  for (const id of wanted) {
+    if (!found.has(id)) throw new Error(`Account ${id} does not exist`);
+  }
 }
 
 async function getSetting(
@@ -683,6 +803,10 @@ async function learnRule(
 ): Promise<void> {
   const p = normalizeKey(pattern);
   if (!p || !category || category === "Uncategorized") return;
+  // A transfer (e.g. paying a club/card statement) must never teach a
+  // merchant rule: the same merchant's next real purchase would then
+  // be suggested the transfer category and rejected as the wrong type.
+  if (category === TRANSFER_CATEGORY) return;
   const db = ctx.db<typeof schema>();
   const existing = await db
     .select()
@@ -958,7 +1082,7 @@ async function smartSuggest(
   // 1) my rules — merchant (exact, then containment for chain suffixes)
   if (merchantKey) {
     const exact = rules.merchant.get(merchantKey);
-    if (exact && tax.byName.has(exact.category)) {
+    if (exact && tax.byName.get(exact.category)?.type === "expense") {
       const sub = diningSub(exact.category, exact.subcategory);
       return {
         category: exact.category,
@@ -973,7 +1097,7 @@ async function smartSuggest(
       if (
         pattern.length >= 4 &&
         (merchantKey.includes(pattern) || pattern.includes(merchantKey)) &&
-        tax.byName.has(rule.category)
+        tax.byName.get(rule.category)?.type === "expense"
       ) {
         const sub = diningSub(rule.category, rule.subcategory);
         return {
@@ -992,7 +1116,7 @@ async function smartSuggest(
     if (
       rule.pattern &&
       combined.includes(rule.pattern) &&
-      tax.byName.has(rule.category)
+      tax.byName.get(rule.category)?.type === "expense"
     ) {
       const sub = diningSub(rule.category, rule.subcategory);
       return {
@@ -1412,6 +1536,10 @@ async function approveRow(ctx: Ctx, row: TxRow): Promise<void> {
     allowLegacyDining: true,
   });
   assertLineItems(tax, category, detail.lineItems, row.amountCents);
+  // A payment into a nonexistent account must not be approvable: the
+  // money would vanish from every balance. The row stays pending so
+  // the user can fix or reject it.
+  await assertAccountsExist(ctx, [row.accountId, row.toAccountId]);
   await db
     .update(schema.transactions)
     .set({
@@ -1423,7 +1551,11 @@ async function approveRow(ctx: Ctx, row: TxRow): Promise<void> {
       proposedSubcategory,
     })
     .where(eq(schema.transactions.id, row.id));
-  if (shouldLearnMerchantRule(row.merchant) && row.amountCents >= 0) {
+  if (
+    row.type === "expense" &&
+    shouldLearnMerchantRule(row.merchant) &&
+    row.amountCents >= 0
+  ) {
     await learnRule(
       ctx,
       "merchant",
@@ -1500,6 +1632,7 @@ const txInput = {
   accountId: z.number().int().positive().nullable().default(null),
   toAccountId: z.number().int().positive().nullable().default(null),
   date: dateArg,
+  postedDate: dateArg.nullable().default(null),
   time: z
     .string()
     .regex(/^\d{2}:\d{2}$/)
@@ -1733,6 +1866,7 @@ export const Actions = {
       if (args.type === "transfer" && !args.toAccountId) {
         throw new Error("A transfer needs a destination account");
       }
+      await assertAccountsExist(ctx, [args.accountId, args.toAccountId]);
       // A caller-supplied proposal only rides along on an entry nobody
       // has explicitly categorized; the auto-detected one comes from
       // the suggestion engine.
@@ -1823,6 +1957,7 @@ export const Actions = {
       if (args.type === "transfer" && !args.toAccountId) {
         throw new Error("A transfer needs a destination account");
       }
+      await assertAccountsExist(ctx, [args.accountId, args.toAccountId]);
       const db = ctx.db<typeof schema>();
       const {
         lineItems: _li,
@@ -2032,7 +2167,7 @@ export const Actions = {
             suggestionNote: "",
           })
           .where(eq(schema.transactions.id, row.id));
-        if (shouldLearnMerchantRule(row.merchant)) {
+        if (row.type === "expense" && shouldLearnMerchantRule(row.merchant)) {
           await learnRule(
             ctx,
             "merchant",
@@ -2270,6 +2405,7 @@ export const Actions = {
       accountId: z.number().int().positive().nullable().optional(),
       toAccountId: z.number().int().positive().nullable().optional(),
       date: dateArg.optional(),
+      postedDate: dateArg.nullable().optional(),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
@@ -2406,7 +2542,14 @@ export const Actions = {
       if (args.accountId !== undefined) patch.accountId = args.accountId;
       if (args.toAccountId !== undefined) patch.toAccountId = args.toAccountId;
       if (args.date !== undefined) patch.date = args.date;
+      if (args.postedDate !== undefined) patch.postedDate = args.postedDate;
       if (nextType !== "transfer") patch.toAccountId = null;
+      await assertAccountsExist(ctx, [
+        patch.accountId !== undefined ? patch.accountId : current.accountId,
+        patch.toAccountId !== undefined
+          ? patch.toAccountId
+          : current.toAccountId,
+      ]);
       // A hand-made classification change is a correction: it drops any
       // pending new-category proposal riding on this transaction (the
       // user chose differently, so the new category is not built) and
@@ -2440,7 +2583,7 @@ export const Actions = {
         .update(schema.transactions)
         .set(patch)
         .where(eq(schema.transactions.id, args.id));
-      if (userCorrected && shouldLearnMerchantRule(nextMerchant)) {
+      if (userCorrected && nextType === "expense" && shouldLearnMerchantRule(nextMerchant)) {
         await learnRule(
           ctx,
           "merchant",
@@ -3366,10 +3509,10 @@ export const Actions = {
 
   getNetWorth: defineAction({
     description:
-      "Net worth and account balances: every active account with its computed balance (opening balance plus confirmed transactions), grouped by kind, with cash + investment − credit card − liability as the headline.",
+      "Net worth and account balances: every active account with its computed balance (opening balance plus confirmed transactions; for credit cards and charge accounts the balance is the total owed) and amount due on its latest statement. netWorthCents is cash + investment − credit card − liability, or null when no asset account exists yet — with only debts recorded, a negative headline would mislead, so callers show the liability subtotal instead.",
     request: z.object({}),
     response: z.object({
-      netWorthCents: z.number(),
+      netWorthCents: z.number().nullable(),
       cashCents: z.number(),
       investmentCents: z.number(),
       creditCardCents: z.number(),
@@ -3386,8 +3529,13 @@ export const Actions = {
       const investment = sum("investment");
       const creditCard = sum("credit_card");
       const liability = sum("liability");
+      const hasAssets = accounts.some(
+        (a) => a.kind === "cash" || a.kind === "investment",
+      );
       return {
-        netWorthCents: cash + investment - creditCard - liability,
+        netWorthCents: hasAssets
+          ? cash + investment - creditCard - liability
+          : null,
         cashCents: cash,
         investmentCents: investment,
         creditCardCents: creditCard,
@@ -3428,19 +3576,26 @@ export const Actions = {
 
   recordNetWorthSnapshot: defineAction({
     description:
-      "Records (or refreshes) the current month's net-worth snapshot from the live computed net worth, so the history chart accumulates real readings from now on. Never writes any other month.",
+      "Records (or refreshes) the current month's net-worth snapshot from the live computed net worth, so the history chart accumulates real readings from now on. Never writes any other month. With no asset account there is no net worth to record: writes nothing and returns netWorthCents null.",
     request: z.object({}),
-    response: z.object({ month: z.string(), netWorthCents: z.number() }),
+    response: z.object({
+      month: z.string(),
+      netWorthCents: z.number().nullable(),
+    }),
     async handler(ctx) {
       const accounts = await loadAccountsWithBalances(ctx);
       const sum = (kind: AccountKind) =>
         accounts
           .filter((a) => a.kind === kind)
           .reduce((s, a) => s + a.balanceCents, 0);
-      const netWorthCents =
-        sum("cash") + sum("investment") - sum("credit_card") - sum("liability");
+      const hasAssets = accounts.some(
+        (a) => a.kind === "cash" || a.kind === "investment",
+      );
       const now = new Date();
       const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+      if (!hasAssets) return { month, netWorthCents: null };
+      const netWorthCents =
+        sum("cash") + sum("investment") - sum("credit_card") - sum("liability");
       const db = ctx.db<typeof schema>();
       await db
         .insert(schema.netWorthSnapshots)
@@ -3455,11 +3610,12 @@ export const Actions = {
 
   addAccount: defineAction({
     description:
-      "Adds an account (cash, investment, credit card, or liability) with an opening balance in cents; for cards and liabilities the opening balance is the amount currently owed.",
+      "Adds an account (cash, investment, credit card, or liability) with an opening balance in cents; for cards and charge accounts the opening balance is the amount owed as of openingDate, and only confirmed transactions effective after that day move the balance. Omit openingDate to count every confirmed transaction (the pre-payable-tracking behaviour).",
     request: z.object({
       name: z.string().trim().min(1).max(60),
       kind: z.enum(ACCOUNT_KINDS),
       openingBalanceCents: z.number().int().min(-100_000_000_00).max(100_000_000_00).default(0),
+      openingDate: dateArg.nullable().default(null),
     }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
@@ -3470,6 +3626,7 @@ export const Actions = {
           name: args.name,
           kind: args.kind,
           openingBalanceCents: args.openingBalanceCents,
+          openingDate: args.openingDate,
         })
         .returning({ id: schema.accounts.id });
       const inserted = result[0];
@@ -3523,6 +3680,115 @@ export const Actions = {
         .where(eq(schema.accounts.id, args.id));
       ctx.invalidateQueries({ queryKeys: ACCOUNT_QUERY_KEYS });
       return { ok: true };
+    },
+  }),
+
+  getAccountPayables: defineAction({
+    description:
+      "Payable figures for every account, computed live from confirmed rows only: total owed (balanceCents for credit_card/liability; negative = prepaid), amount due on the latest statement (dueCents, 0 when covered or no statement), its dueDate, whether it is overdue, and the latest statement itself. Charges count as expenses the day they happen; paying a statement is a transfer and never counts as spending. Read-only.",
+    request: z.object({}),
+    response: z.object({
+      asOf: z.string(),
+      accounts: z.array(accountOut),
+    }),
+    async handler(ctx) {
+      return {
+        asOf: todayStr(),
+        accounts: await loadAccountsWithBalances(ctx),
+      };
+    },
+  }),
+
+  recordStatement: defineAction({
+    description:
+      "Records an issued statement for a payable account (closing balance, due date, optional minimum due; omit minimumDueCents when the full balance is due). Re-recording the same account + statementDate updates that statement instead of duplicating it. The amount due is always computed from the latest statement minus confirmed payments posted after it. User-triggered from the web UI; not exposed to agents.",
+    request: z.object({
+      accountId: z.number().int().positive(),
+      statementDate: dateArg,
+      dueDate: dateArg,
+      balanceCents: z.number().int().min(0).max(100_000_000_00),
+      minimumDueCents: z
+        .number()
+        .int()
+        .min(0)
+        .max(100_000_000_00)
+        .nullable()
+        .default(null),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      await assertAccountsExist(ctx, [args.accountId]);
+      const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select()
+        .from(schema.statements)
+        .where(
+          and(
+            eq(schema.statements.accountId, args.accountId),
+            eq(schema.statements.statementDate, args.statementDate),
+          ),
+        )
+        .limit(1);
+      const row = existing[0];
+      if (row) {
+        await db
+          .update(schema.statements)
+          .set({
+            dueDate: args.dueDate,
+            balanceCents: args.balanceCents,
+            minimumDueCents: args.minimumDueCents,
+          })
+          .where(eq(schema.statements.id, row.id));
+        ctx.invalidateQueries({ queryKeys: ACCOUNT_QUERY_KEYS });
+        return { id: row.id };
+      }
+      const result = await db
+        .insert(schema.statements)
+        .values({
+          accountId: args.accountId,
+          statementDate: args.statementDate,
+          dueDate: args.dueDate,
+          balanceCents: args.balanceCents,
+          minimumDueCents: args.minimumDueCents,
+        })
+        .returning({ id: schema.statements.id });
+      const inserted = result[0];
+      if (!inserted) throw new Error("recordStatement: insert returned no rows");
+      ctx.invalidateQueries({ queryKeys: ACCOUNT_QUERY_KEYS });
+      return { id: inserted.id };
+    },
+  }),
+
+  attachTransactionsToAccount: defineAction({
+    description:
+      "Attaches existing transactions to an account (accountId null detaches), optionally stamping a postedDate for late-posting charges. This is how a month of club/card charges already in the ledger start counting toward that account's total owed; amounts, categories and statistics do not change. User-triggered from the web UI; not exposed to agents.",
+    request: z.object({
+      transactionIds: z.array(z.number().int().positive()).min(1).max(500),
+      accountId: z.number().int().positive().nullable(),
+      postedDate: dateArg.nullable().optional(),
+    }),
+    response: z.object({ updated: z.number() }),
+    async handler(ctx, args) {
+      await assertAccountsExist(ctx, [args.accountId]);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select({ id: schema.transactions.id })
+        .from(schema.transactions)
+        .where(inArray(schema.transactions.id, args.transactionIds));
+      if (rows.length !== new Set(args.transactionIds).size) {
+        throw new Error("Some transactions do not exist");
+      }
+      await db
+        .update(schema.transactions)
+        .set({
+          accountId: args.accountId,
+          ...(args.postedDate !== undefined
+            ? { postedDate: args.postedDate }
+            : {}),
+        })
+        .where(inArray(schema.transactions.id, args.transactionIds));
+      ctx.invalidateQueries({ queryKeys: TX_QUERY_KEYS });
+      return { updated: rows.length };
     },
   }),
 
