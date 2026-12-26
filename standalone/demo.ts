@@ -11,7 +11,8 @@
 // waits in the inbox; approving it makes due $300, total owed $620,
 // and this month's spending does not move.
 
-import { existsSync, statSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, unlinkSync } from "node:fs";
+import { dirname } from "node:path";
 import { join } from "node:path";
 import { callAction, openLedger, type Ledger } from "./core";
 
@@ -33,20 +34,35 @@ async function act<T>(ledger: Ledger, name: string, args: unknown): Promise<T> {
 }
 
 export async function createDemoLedger(dbPath: string): Promise<void> {
-  if (existsSync(dbPath) && statSync(dbPath).size > 0) {
-    const existing = openLedger(dbPath);
-    const row = existing.sqlite
-      .query("SELECT COUNT(*) AS n FROM transactions")
-      .get() as { n: number };
-    existing.sqlite.close();
-    if (row.n > 0) {
-      throw new Error(
-        `refusing to write demo data into ${dbPath}: it already holds ${row.n} transactions. ` +
-          `Pick a new path, e.g. bun standalone/demo.ts data/demo.db`,
-      );
-    }
+  // Exclusive-create only: an existing file — empty, budget-only,
+  // account-only, old schema, or a real ledger — is refused before
+  // anything opens or migrates it. The wx flag makes the check and
+  // the creation one step, so two concurrent runs cannot both win.
+  mkdirSync(dirname(dbPath), { recursive: true });
+  let fd: number;
+  try {
+    fd = openSync(dbPath, "wx");
+  } catch {
+    throw new Error(
+      `refusing to write demo data into ${dbPath}: the file already exists. ` +
+        `Pick a new path, e.g. bun standalone/demo.ts data/demo.db`,
+    );
   }
+  closeSync(fd);
+  try {
+    await writeDemoLedger(dbPath);
+  } catch (err) {
+    // Clean up only the file this run created (plus its WAL sidecars).
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+      try {
+        unlinkSync(dbPath + suffix);
+      } catch {}
+    }
+    throw err;
+  }
+}
 
+async function writeDemoLedger(dbPath: string): Promise<void> {
   const ledger = openLedger(dbPath);
   const today = new Date();
   const statementDate = iso(

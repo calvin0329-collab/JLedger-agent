@@ -1121,7 +1121,11 @@ export function InboxTab() {
   );
   const [editingIntentId, setEditingIntentId] = useState<number | null>(null);
   const [expandedPairKey, setExpandedPairKey] = useState<string | null>(null);
-  const [confirmingAll, setConfirmingAll] = useState(false);
+  // The batch fixed when the confirmation sheet opens: exactly these
+  // {id, version} pairs are approved, nothing that arrives later.
+  const [confirmingAll, setConfirmingAll] = useState<
+    { id: number; version: string }[] | null
+  >(null);
   const [allResult, setAllResult] = useState<string | null>(null);
   // Undo toast (§6.2): the just-approved rows, held for 5 seconds.
   const [toast, setToast] = useState<Tx[] | null>(null);
@@ -1290,19 +1294,16 @@ export function InboxTab() {
   // restores the removed cards.
   const approveAll = useMutation({
     mutationKey: [...INBOX_ACTION_KEY],
-    mutationFn: async () => await api.approveAllTransactions({}),
-    onMutate: async () => {
+    mutationFn: async (batch: { id: number; version: string }[]) =>
+      await api.approveAllTransactions({ items: batch }),
+    onMutate: async (batch) => {
       setAllResult(null);
       const previous = await snapshotList<PendingTx>(queryClient, "pending");
-      const ids = new Set(
-        (previous?.items ?? [])
-          .filter((t) => !needsReview(t))
-          .map((t) => t.id),
-      );
+      const ids = new Set(batch.map((b) => b.id));
       removeFromList(queryClient, "pending", ids);
       setExpandedId(null);
       setExpandedPairKey(null);
-      setConfirmingAll(false);
+      setConfirmingAll(null);
       return { previous, ids };
     },
     onSuccess: (r) => {
@@ -1514,7 +1515,11 @@ export function InboxTab() {
               type="button"
               onClick={() => {
                 setAllResult(null);
-                setConfirmingAll(true);
+                setConfirmingAll(
+                  items
+                    .filter((t) => !needsReview(t))
+                    .map((t) => ({ id: t.id, version: t.version })),
+                );
               }}
               className="press-scale mx-auto flex min-h-11 items-center px-4 py-2 text-body font-semibold text-[var(--accent)]"
             >
@@ -1585,10 +1590,10 @@ export function InboxTab() {
       )}
 
       {confirmingAll && (
-        <BottomSheet label="全部放行确认" onClose={() => setConfirmingAll(false)}>
+        <BottomSheet label="全部放行确认" onClose={() => setConfirmingAll(null)}>
           <div className="px-4 pb-4">
             <p className="text-center text-body font-semibold text-[var(--label)]">
-              放行 {eligibleCount} 笔？
+              放行 {confirmingAll.length} 笔？
             </p>
             {reviewCount > 0 && (
               <p className="mt-1 text-center text-callout text-[var(--label-2)]">
@@ -1598,14 +1603,14 @@ export function InboxTab() {
             <button
               type="button"
               disabled={approveAll.isPending}
-              onClick={() => approveAll.mutate()}
+              onClick={() => approveAll.mutate(confirmingAll)}
               className="press-scale mt-4 min-h-11 w-full rounded-full bg-[var(--accent)] px-5 py-3 text-body font-semibold text-[var(--on-accent)] disabled:opacity-50"
             >
-              放行 {eligibleCount} 笔
+              放行 {confirmingAll.length} 笔
             </button>
             <button
               type="button"
-              onClick={() => setConfirmingAll(false)}
+              onClick={() => setConfirmingAll(null)}
               className="press-scale mt-2 min-h-11 w-full rounded-full px-5 py-3 text-body font-medium text-[var(--label)]"
               style={{ background: "var(--surface-2)" }}
             >

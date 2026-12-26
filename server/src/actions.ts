@@ -119,6 +119,9 @@ const txOut = z.object({
   suggestionNote: z.string(),
   proposedCategory: z.string().nullable(),
   proposedSubcategory: z.string().nullable(),
+  /** Optimistic-concurrency fingerprint of the fields a batch
+   * approval confirms; echoed back by approve-all. */
+  version: z.string(),
 });
 type TxOut = z.infer<typeof txOut>;
 
@@ -180,6 +183,26 @@ function parseLineItems(raw: string): LineItem[] {
   }
 }
 
+/** Fingerprint of everything an approval confirmation covers:
+ * amount, classification, detail and accounts. Any edit after the
+ * user saw the card changes it, so a stale batch approval conflicts
+ * instead of approving a version nobody confirmed. No schema column
+ * needed — it is derived from the row itself. */
+function txVersion(row: TxRow): string {
+  const raw = JSON.stringify([
+    row.type, row.amountCents, row.category, row.subcategory ?? "",
+    row.lineItems ?? "[]", row.merchant, row.note, row.accountId,
+    row.toAccountId, row.date, row.postedDate ?? null, row.time,
+    row.proposedCategory ?? null, row.proposedSubcategory ?? null,
+  ]);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i++) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
 function toTxOut(row: TxRow): TxOut {
   return {
     id: row.id,
@@ -201,6 +224,7 @@ function toTxOut(row: TxRow): TxOut {
     suggestionNote: row.suggestionNote ?? "",
     proposedCategory: row.proposedCategory ?? null,
     proposedSubcategory: row.proposedSubcategory ?? null,
+    version: txVersion(row),
   };
 }
 
@@ -255,6 +279,9 @@ function balanceDelta(
     return asset ? tx.amountCents : -tx.amountCents;
   }
   if (tx.type === "transfer") {
+    // Historical same-account rows (rejected at write time now) move
+    // nothing; never let one silently shrink the balance.
+    if (tx.accountId !== null && tx.accountId === tx.toAccountId) return 0;
     if (tx.accountId === accountId) {
       // Money leaves this account: cash drops; drawing on a card
       // (cash advance) raises what is owed.
@@ -339,6 +366,7 @@ async function loadAccountsWithBalances(ctx: Ctx): Promise<AccountOut[]> {
       for (const tx of confirmed) {
         if (tx.type !== "transfer") continue;
         if (effectiveDate(tx) <= latest.statementDate) continue;
+        if (tx.accountId !== null && tx.accountId === tx.toAccountId) continue;
         if (tx.toAccountId === a.id) due -= tx.amountCents;
         else if (tx.accountId === a.id) due += tx.amountCents;
       }
@@ -378,6 +406,31 @@ async function assertAccountsExist(
   for (const id of wanted) {
     if (!found.has(id)) throw new Error(`Account ${id} does not exist`);
   }
+}
+
+/**
+ * The one transfer rule, applied on every write path (submit, add,
+ * edit of the merged row, re-attach, single and batch approval):
+ * a transfer needs a real destination, and a named source must
+ * differ from it. A null source stays allowed — money arriving from
+ * outside the tracked accounts. Non-transfers just need any named
+ * account to exist.
+ */
+async function assertTransferValid(
+  ctx: Ctx,
+  tx: { type: TxType; accountId: number | null; toAccountId: number | null },
+): Promise<void> {
+  if (tx.type === "transfer") {
+    if (!tx.toAccountId) {
+      throw new Error("A transfer needs a destination account");
+    }
+    if (tx.accountId !== null && tx.accountId === tx.toAccountId) {
+      throw new Error(
+        "A transfer cannot go from an account to itself",
+      );
+    }
+  }
+  await assertAccountsExist(ctx, [tx.accountId, tx.toAccountId]);
 }
 
 async function getSetting(
@@ -1460,7 +1513,10 @@ async function resolveDetail(
  */
 async function approveRow(ctx: Ctx, row: TxRow): Promise<void> {
   const db = ctx.db<typeof schema>();
-  if (row.status === "confirmed") return;
+  if (row.status !== "pending") {
+    throw new Error("Transaction already approved; refresh the inbox");
+  }
+  await assertTransferValid(ctx, row);
   let tax = await loadTaxonomy(ctx);
   const rules = await loadRules(ctx);
   let category = row.category;
@@ -1536,10 +1592,6 @@ async function approveRow(ctx: Ctx, row: TxRow): Promise<void> {
     allowLegacyDining: true,
   });
   assertLineItems(tax, category, detail.lineItems, row.amountCents);
-  // A payment into a nonexistent account must not be approvable: the
-  // money would vanish from every balance. The row stays pending so
-  // the user can fix or reject it.
-  await assertAccountsExist(ctx, [row.accountId, row.toAccountId]);
   await db
     .update(schema.transactions)
     .set({
@@ -1863,10 +1915,7 @@ export const Actions = {
         amountCents: normalized.amountCents,
         lineItems: normalized.lineItems,
       });
-      if (args.type === "transfer" && !args.toAccountId) {
-        throw new Error("A transfer needs a destination account");
-      }
-      await assertAccountsExist(ctx, [args.accountId, args.toAccountId]);
+      await assertTransferValid(ctx, args);
       // A caller-supplied proposal only rides along on an entry nobody
       // has explicitly categorized; the auto-detected one comes from
       // the suggestion engine.
@@ -1954,10 +2003,7 @@ export const Actions = {
         amountCents: normalized.amountCents,
         lineItems: normalized.lineItems,
       });
-      if (args.type === "transfer" && !args.toAccountId) {
-        throw new Error("A transfer needs a destination account");
-      }
-      await assertAccountsExist(ctx, [args.accountId, args.toAccountId]);
+      await assertTransferValid(ctx, args);
       const db = ctx.db<typeof schema>();
       const {
         lineItems: _li,
@@ -2137,6 +2183,11 @@ export const Actions = {
         .limit(1);
       let row = rows[0];
       if (!row) throw new Error("Transaction not found");
+      // A replayed/stale approval must not reclassify a confirmed row
+      // or write a correction rule: check state before any write.
+      if (row.status !== "pending") {
+        throw new Error("Transaction already approved; refresh the inbox");
+      }
       if (args.category !== undefined || args.subcategory !== undefined) {
         const tax = await loadTaxonomy(ctx);
         const nextCategory = args.category ?? row.category;
@@ -2218,40 +2269,81 @@ export const Actions = {
 
   approveAllTransactions: defineAction({
     description:
-      "Approves pending inbox transactions in one pass, with the same auto-subdivision as a single approval. Rows whose line items do not sum to the transaction total, and rows carrying a new-category/subcategory proposal, never take part in approve-all (design-spec §6.2): they stay pending for individual review and are reported back as skipped (id + merchant).",
-    request: z.object({}),
+      "Approves exactly the pending inbox transactions the user confirmed, in one pass, with the same auto-subdivision as a single approval. The request must list the batch as {id, version} pairs captured when the confirmation was shown (version comes from listPending); rows added since, rows no longer pending, and rows edited since (version mismatch) are never approved — they stay in the inbox and are reported as skipped with a reason. Rows whose line items do not sum to the transaction total, and rows carrying a new-category/subcategory proposal, also stay pending for individual review (design-spec §6.2). An empty batch is rejected: refresh and confirm again.",
+    request: z.object({
+      items: z
+        .array(
+          z.object({
+            id: z.number().int().positive(),
+            version: z.string().min(1).max(64),
+          }),
+        )
+        .max(500)
+        .default([]),
+    }),
     response: z.object({
       approved: z.number(),
+      approvedIds: z.array(z.number()),
       skipped: z.array(
-        z.object({ id: z.number(), merchant: z.string() }),
+        z.object({
+          id: z.number(),
+          merchant: z.string(),
+          reason: z.string(),
+        }),
       ),
     }),
-    async handler(ctx): Promise<{
+    async handler(ctx, args): Promise<{
       approved: number;
-      skipped: { id: number; merchant: string }[];
+      approvedIds: number[];
+      skipped: { id: number; merchant: string; reason: string }[];
     }> {
+      if (args.items.length === 0) {
+        throw new Error(
+          "No confirmed batch to approve; refresh the inbox and confirm again",
+        );
+      }
       const db = ctx.db<typeof schema>();
+      const wanted = new Map(args.items.map((i) => [i.id, i.version]));
       const rows = await db
         .select()
         .from(schema.transactions)
-        .where(eq(schema.transactions.status, "pending"))
+        .where(inArray(schema.transactions.id, [...wanted.keys()]))
         .orderBy(asc(schema.transactions.id));
-      let approved = 0;
-      const skipped: { id: number; merchant: string }[] = [];
-      for (const row of rows) {
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      const approvedIds: number[] = [];
+      const skipped: { id: number; merchant: string; reason: string }[] = [];
+      for (const item of args.items) {
+        const row = byId.get(item.id);
+        if (!row) {
+          skipped.push({ id: item.id, merchant: "", reason: "not_found" });
+          continue;
+        }
+        if (row.status !== "pending") {
+          skipped.push({ id: row.id, merchant: row.merchant, reason: "already_approved" });
+          continue;
+        }
+        if (txVersion(row) !== item.version) {
+          skipped.push({ id: row.id, merchant: row.merchant, reason: "changed_since_confirm" });
+          continue;
+        }
         if (row.proposedCategory || row.proposedSubcategory) {
-          skipped.push({ id: row.id, merchant: row.merchant });
+          skipped.push({ id: row.id, merchant: row.merchant, reason: "needs_review" });
           continue;
         }
         try {
           await approveRow(ctx, row);
-          approved += 1;
-        } catch {
-          skipped.push({ id: row.id, merchant: row.merchant });
+          approvedIds.push(row.id);
+        } catch (e) {
+          skipped.push({
+            id: row.id,
+            merchant: row.merchant,
+            reason: e instanceof Error ? e.message : "approval_failed",
+          });
         }
       }
-      if (approved > 0) ctx.invalidateQueries({ queryKeys: TX_QUERY_KEYS });
-      return { approved, skipped };
+      if (approvedIds.length > 0)
+        ctx.invalidateQueries({ queryKeys: TX_QUERY_KEYS });
+      return { approved: approvedIds.length, approvedIds, skipped };
     },
   }),
 
@@ -2544,12 +2636,18 @@ export const Actions = {
       if (args.date !== undefined) patch.date = args.date;
       if (args.postedDate !== undefined) patch.postedDate = args.postedDate;
       if (nextType !== "transfer") patch.toAccountId = null;
-      await assertAccountsExist(ctx, [
-        patch.accountId !== undefined ? patch.accountId : current.accountId,
-        patch.toAccountId !== undefined
-          ? patch.toAccountId
-          : current.toAccountId,
-      ]);
+      // Validate the merged row, not just the patch: clearing the
+      // destination of a transfer (or pointing it at its source) is
+      // rejected and the stored row is left untouched.
+      await assertTransferValid(ctx, {
+        type: nextType,
+        accountId:
+          patch.accountId !== undefined ? patch.accountId : current.accountId,
+        toAccountId:
+          patch.toAccountId !== undefined
+            ? patch.toAccountId
+            : current.toAccountId,
+      });
       // A hand-made classification change is a correction: it drops any
       // pending new-category proposal riding on this transaction (the
       // user chose differently, so the new category is not built) and
@@ -3772,11 +3870,20 @@ export const Actions = {
       await assertAccountsExist(ctx, [args.accountId]);
       const db = ctx.db<typeof schema>();
       const rows = await db
-        .select({ id: schema.transactions.id })
+        .select()
         .from(schema.transactions)
         .where(inArray(schema.transactions.id, args.transactionIds));
       if (rows.length !== new Set(args.transactionIds).size) {
         throw new Error("Some transactions do not exist");
+      }
+      // Re-attaching must not turn a transfer into a same-account or
+      // destination-less one; validate every merged row before writing.
+      for (const row of rows) {
+        await assertTransferValid(ctx, {
+          type: row.type,
+          accountId: args.accountId,
+          toAccountId: row.toAccountId,
+        });
       }
       await db
         .update(schema.transactions)
