@@ -33,6 +33,7 @@ JLedger 住在用户的个人 AI agent（Muse Space）里：对话/小票照片/
 - `client/` 前端（React + TypeScript）
 - `server/` 后端 actions + 数据模型（金额以分存整数）
 - `drizzle/` 数据库迁移
+- `standalone/` 非 Muse 自托管垫片 + MCP 服务（见 `docs/standalone.md`）
 - `docs/install-prompt.txt` 客户安装 Prompt（配 6 张界面图发给自己的 Muse 即可复刻）
 - `docs/upgrade-prompt.txt` 老用户升级 Prompt（已有旧版账本时发给自己的 Muse，原地升级、数据全保留）
 
@@ -45,7 +46,8 @@ React 19 + TypeScript + Tailwind CSS 4（前端），server actions + Drizzle OR
 ## 快速开始
 - 在 Muse 里用 `docs/install-prompt.txt` 的安装 Prompt + 界面图，即可在自己的账户里复刻一个空账本。
 - 已经装过旧版的，用 `docs/upgrade-prompt.txt` 的升级 Prompt 原地升级，现有数据和分类规则全部保留。
-- 本地开发：`bun install` 后 `bun run typecheck` 做类型检查；构建与发布走 Muse Space 工具链。
+- 不用 Muse：自托管 + MCP 接入其他 AI 智能体，见 [docs/standalone.md](docs/standalone.md)。注意 `package.json` 里的 `@hatch/space-sdk` 指向 Muse 内部路径，在 Muse 之外直接 `bun install` 会失败，先按 standalone 文档的第一条命令装兼容垫片。
+- 本地开发（Muse 内）：`bun install` 后 `bun run typecheck` 做类型检查；构建与发布走 Muse Space 工具链。
 
 ## English
 JLedger is an AI household ledger that lives inside your personal AI agent: tell it what you spent, snap a receipt, or forward an invoice — it classifies everything, learns your habits, and files each entry into a review inbox. You only approve. Pending entries never count in any statistic until you approve them.

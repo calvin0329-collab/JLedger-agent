@@ -1,0 +1,13 @@
+{
+    "description": "Minimal standalone compatibility shim for JLedger, rewritten from the SDK call sites in this repo. Not the Muse SDK.",
+    "exports": {
+        ".": "./index.ts",
+        "./build": "./build.ts",
+        "./client": "./client.tsx",
+        "./fields": "./fields.ts"
+    },
+    "name": "@hatch/space-sdk",
+    "private": true,
+    "type": "module",
+    "version": "0.0.0-standalone"
+}

@@ -7,3 +7,6 @@ audits/
 .DS_Store
 *.log
 .space-build/
+data/
+.bun-cache/
+*.tsbuildinfo*

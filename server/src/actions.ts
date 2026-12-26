@@ -1653,6 +1653,12 @@ async function generateTidyProposals(
         const b = subs[j] ?? "";
         if (a.length < 2 || b.length < 2) continue;
         if (!a.includes(b) && !b.includes(a)) continue;
+        // Built-in seed subcategories are distinct by design even when
+        // one name contains the other (Dining 午餐 vs 孩子午餐): never
+        // propose merging two of them. User-created near-duplicates
+        // still get proposals.
+        const seedSubs = SUBCATEGORIES[cat] ?? [];
+        if (seedSubs.includes(a) && seedSubs.includes(b)) continue;
         const useA = subUse.get(`${cat}\u0000${a}`) ?? 0;
         const useB = subUse.get(`${cat}\u0000${b}`) ?? 0;
         const from = useA <= useB ? a : b;
